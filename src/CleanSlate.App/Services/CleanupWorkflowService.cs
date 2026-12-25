@@ -20,24 +20,31 @@ public sealed class CleanupWorkflowService
 
     private readonly CleanupReportExporter _reportExporter = new();
     private readonly UndoLogService _undoLog;
-    private readonly HistoryStore _history = new();
+    private readonly HistoryStore _history;
     private readonly QuarantineRestorer _restorer;
     private readonly AgentRuleLoader _agentLoader = new();
     private readonly AgentCleanupPlanner _agentPlanner = new();
     private readonly ProjectAgentResidualScanner _projectAgentScanner = new();
-    private readonly BatchUninstallService _batchUninstall = new();
+    private readonly BatchUninstallService _batchUninstall;
     private readonly ForceRemovalPlanner _forceRemoval = new();
     private readonly ForceRemovalExecutor _forceExecutor = new();
-    private readonly DelayedFileDeleter _delayedDeleter = new();
+    private readonly DelayedFileDeleter _delayedDeleter;
     private readonly InstallMonitor _installMonitor = new();
     private readonly BrowserExtensionInventory _browserExtensions = new();
-    private readonly SoftwareRelocator _relocator = new();
-    private readonly PolicyWhitelist _policy = PolicyWhitelist.Load();
+    private readonly SoftwareRelocator _relocator;
+    private readonly PolicyWhitelist _policy;
+    private readonly PolicyAuditLog _audit;
+    private readonly string? _policyPath;
     private readonly RulePackUpdater _ruleUpdater = new();
     private readonly UninstallSnapshotTracker _snapshotTracker = new();
     private readonly QuarantineManager _quarantineManager;
     private readonly StartupItemManager _startupManager;
     private readonly AgentBackupService _agentBackup;
+    private readonly BackgroundGovernanceService _background;
+    private readonly UninstallRulePackService _rulePacks;
+    private readonly RecoveryCenterService _recovery;
+    private readonly SelfUpdateService _selfUpdate;
+    private readonly string? _healthSnapshotRoot;
     private readonly string? _reportDirectory;
     private RulePackWatcher? _ruleWatcher;
     private string? _ruleWatcherPath;
@@ -48,7 +55,20 @@ public sealed class CleanupWorkflowService
         string? undoRoot = null,
         string? reportDirectory = null,
         string? startupRoot = null,
-        string? agentBackupRoot = null)
+        string? agentBackupRoot = null,
+        string? historyPath = null,
+        string? pendingRoot = null,
+        string? backgroundRoot = null,
+        string? relocateRoot = null,
+        string? auditRoot = null,
+        string? policyPath = null,
+        string? builtinRulePackPath = null,
+        string? userRulePackPath = null,
+        string? healthSnapshotRoot = null,
+        string? updateStagingRoot = null,
+        IScheduledTaskBackend? scheduledTaskBackend = null,
+        Func<string, string, RegistryRestoreOutcome>? registryRestore = null,
+        Func<string, int, GovernanceResult>? serviceRestore = null)
     {
         var quarantine = new QuarantineService(quarantineRoot);
         _quarantineManager = new QuarantineManager(quarantine);
@@ -56,7 +76,31 @@ public sealed class CleanupWorkflowService
         _undoLog = new UndoLogService(undoRoot);
         _startupManager = new StartupItemManager(startupRoot);
         _agentBackup = new AgentBackupService(agentBackupRoot);
+        _history = new HistoryStore(historyPath);
+        _delayedDeleter = new DelayedFileDeleter(pendingRoot);
+        _relocator = new SoftwareRelocator(relocateRoot);
+        _policyPath = policyPath;
+        _policy = PolicyWhitelist.Load(policyPath);
+        _audit = new PolicyAuditLog(auditRoot);
+        _batchUninstall = new BatchUninstallService(policy: _policy);
+        _background = new BackgroundGovernanceService(backgroundRoot, scheduledTaskBackend);
+        _rulePacks = new UninstallRulePackService(builtinRulePackPath, userRulePackPath);
+        _selfUpdate = new SelfUpdateService(updateStagingRoot);
+        _healthSnapshotRoot = healthSnapshotRoot;
+        _recovery = new RecoveryCenterService(
+            _undoLog,
+            _quarantineManager,
+            _startupManager,
+            _relocator,
+            _history,
+            recoveryStateRoot(backgroundRoot),
+            registryRestore,
+            serviceRestore,
+            _background);
         _reportDirectory = reportDirectory is null ? null : Path.GetFullPath(reportDirectory);
+
+        static string? recoveryStateRoot(string? bgRoot) =>
+            bgRoot is null ? null : Path.Combine(Path.GetFullPath(bgRoot), "recovery-state");
     }
 
     public event Action<AgentRuleLoadResult>? AgentRulesReloaded;
@@ -78,6 +122,69 @@ public sealed class CleanupWorkflowService
     public PolicyWhitelist Policy => _policy;
 
     public AgentRuleLoader Loader => _agentLoader;
+
+    public PolicyAuditLog Audit => _audit;
+
+    public BackgroundGovernanceService Background => _background;
+
+    public UninstallRulePackService RulePacks => _rulePacks;
+
+    public RecoveryCenterService Recovery => _recovery;
+
+    public SelfUpdateService SelfUpdate => _selfUpdate;
+
+    public StartupItemManager Startup => _startupManager;
+
+    public SoftwareRelocator Relocator => _relocator;
+
+    public void ReloadPolicy() => _policy.Reload(_policyPath);
+
+    public void SavePolicy(string operation, string detail)
+    {
+        _policy.Save(_policyPath);
+        _audit.RecordChange(operation, detail);
+    }
+
+    public void UpdatePolicy(Func<PolicyDocument, PolicyDocument> updater, string operation, string detail)
+    {
+        _policy.Update(updater);
+        _policy.Save(_policyPath);
+        _audit.RecordChange(operation, detail);
+    }
+
+    public void ResetPolicy()
+    {
+        _policy.ResetToDefault();
+        _policy.Save(_policyPath);
+        _audit.RecordChange("恢复默认策略", "恢复默认保护目录与开关；隔离区与恢复历史保持不变");
+    }
+
+    public void ExportPolicy(string destinationPath)
+    {
+        _policy.Save(destinationPath);
+    }
+
+    public HealthInspectionService CreateHealthInspection() => new(
+        _healthSnapshotRoot,
+        orphanProvider: _ =>
+        {
+            var names = LoadSoftware(includeStore: true, includeHidden: false).Select(s => s.DisplayName).ToList();
+            return ScanOrphans(names);
+        },
+        leftoverProvider: _ => RunHealthCheck(includeAgent: true).RecommendedItems,
+        startupProvider: ct => new StartupItemInventory().Scan(ct),
+        softwareCountProvider: _ =>
+        {
+            try
+            {
+                return LoadSoftware(includeStore: true, includeHidden: false).Count;
+            }
+            catch
+            {
+                return 0;
+            }
+        },
+        policy: _policy);
 
     [SupportedOSPlatform("windows")]
     public IReadOnlyList<SoftwareEntry> LoadSoftware(bool includeStore = true, bool includeHidden = false, bool includePortable = false, CancellationToken ct = default)
@@ -159,7 +266,21 @@ public sealed class CleanupWorkflowService
     public IReadOnlyList<DisabledStartupItem> ListDisabledStartupItems() => _startupManager.ListDisabled();
 
     [SupportedOSPlatform("windows")]
-    public StartupOperationResult DisableStartupItem(StartupItem item) => _startupManager.Disable(item);
+    public StartupOperationResult DisableStartupItem(StartupItem item, string? jobId = null)
+    {
+        jobId ??= "startup-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N")[..4];
+        _undoLog.BeginJob(jobId, "Startup", item.Name);
+        var result = _startupManager.Disable(item, jobId);
+        _undoLog.Append(jobId, new UndoLogEntry(
+            "DisableStartup",
+            item.RegistryPath,
+            RiskLevel.Medium,
+            result.Success ? "Disabled" : "Fail",
+            null,
+            result.Message,
+            DateTime.UtcNow));
+        return result;
+    }
 
     [SupportedOSPlatform("windows")]
     public StartupOperationResult RestoreStartupItem(string id) => _startupManager.Restore(id);
@@ -235,8 +356,19 @@ public sealed class CleanupWorkflowService
         return await executor.ExecuteAsync(command, silent, elevate, ct).ConfigureAwait(false);
     }
 
-    public Task<BatchUninstallSummary> BatchUninstallAsync(IReadOnlyList<SoftwareEntry> targets, bool silent = true, CancellationToken ct = default) =>
-        _batchUninstall.RunAsync(targets, silent, ct);
+    public Task<BatchUninstallSummary> BatchUninstallAsync(IReadOnlyList<SoftwareEntry> targets, bool silent = true, CancellationToken ct = default)
+    {
+        if (!_policy.Document.AllowBatchUninstall)
+        {
+            _audit.RecordBlocked("BatchUninstall", $"{targets.Count} 个软件", "策略已关闭批量卸载");
+            var results = targets
+                .Select(t => new BatchUninstallResult(t.DisplayName, false, "E_POLICY_BATCH", "Batch uninstall is disabled by policy"))
+                .ToList();
+            return Task.FromResult(new BatchUninstallSummary(0, 0, results.Count, results));
+        }
+
+        return _batchUninstall.RunAsync(targets, silent, ct);
+    }
 
     /// <summary>
     /// Full trusted-uninstall loop: capture a bounded before snapshot, run the uninstaller,
@@ -319,6 +451,18 @@ public sealed class CleanupWorkflowService
 
     public IReadOnlyList<LeftoverItem> ScanLeftovers(SoftwareEntry entry)
     {
+        var pathPolicy = new PathSafetyPolicy();
+        var ruleResult = _rulePacks.ScanForSoftware(entry, pathPolicy, _policy);
+        if (ruleResult.Matched)
+        {
+            foreach (var skippedPath in ruleResult.ProtectedSkipped)
+            {
+                _audit.RecordBlocked("RulePackScan", skippedPath, "受保护路径策略覆盖规则包");
+            }
+
+            return ruleResult.Items;
+        }
+
         var fsScanner = new LeftoverScanner();
         var advanced = new AdvancedLeftoverScanner();
         var regScanner = new RegistryLeftoverScanner();
@@ -357,8 +501,12 @@ public sealed class CleanupWorkflowService
                 || _policy.IsPathBlocked(item.PathOrKey))
             {
                 skipped++;
-                reportItems.Add(ToReportItem(item, "Skipped", "Protected or blocked by policy"));
-                _undoLog.Append(jobId, ToUndo(item, "Skip", null, "Protected or blocked by policy"));
+                var blockReason = _policy.IsPathBlocked(item.PathOrKey)
+                    ? "Blocked by user policy"
+                    : "Protected or blocked by safety policy";
+                _audit.RecordBlocked("Cleanup", item.PathOrKey, blockReason);
+                reportItems.Add(ToReportItem(item, "Skipped", blockReason));
+                _undoLog.Append(jobId, ToUndo(item, "Skip", null, blockReason));
                 continue;
             }
 
@@ -396,7 +544,7 @@ public sealed class CleanupWorkflowService
                                 reportItems.Add(ToReportItem(item, "Quarantined", result.Record?.QuarantinePath));
                                 _undoLog.Append(jobId, ToUndo(item, "QuarantineFile", result.Record?.QuarantinePath, "Moved to quarantine"));
                             }
-                            else if (_delayedDeleter.ScheduleDelete(item.PathOrKey))
+                            else if (_delayedDeleter.ScheduleDelete(item.PathOrKey, false, jobId))
                             {
                                 quarantined++;
                                 reportItems.Add(ToReportItem(item, "DelayedDelete", "Scheduled on reboot (file in use)"));
@@ -411,10 +559,11 @@ public sealed class CleanupWorkflowService
                         }
                         catch (IOException ex)
                         {
-                            if (_delayedDeleter.ScheduleDelete(item.PathOrKey))
+                            if (_delayedDeleter.ScheduleDelete(item.PathOrKey, false, jobId))
                             {
                                 quarantined++;
                                 reportItems.Add(ToReportItem(item, "DelayedDelete", ex.Message));
+                                _undoLog.Append(jobId, ToUndo(item, "DelayedDelete", null, "PendingFileRenameOperations"));
                             }
                             else
                             {
@@ -468,6 +617,7 @@ public sealed class CleanupWorkflowService
                         if (!_policy.Document.AllowRegistryDelete)
                         {
                             skipped++;
+                            _audit.RecordBlocked("Cleanup-Registry", item.PathOrKey, "策略已关闭注册表删除");
                             reportItems.Add(ToReportItem(item, "Skipped", "Policy disables registry delete"));
                             _undoLog.Append(jobId, ToUndo(item, "Skip", null, "Policy"));
                             break;
@@ -543,6 +693,7 @@ public sealed class CleanupWorkflowService
                         if (!_policy.Document.AllowRegistryDelete)
                         {
                             skipped++;
+                            _audit.RecordBlocked("Cleanup-Registry", item.PathOrKey, "策略已关闭注册表删除");
                             reportItems.Add(ToReportItem(item, "Skipped", "Policy disables registry delete"));
                             _undoLog.Append(jobId, ToUndo(item, "Skip", null, "Policy"));
                             break;
@@ -679,14 +830,36 @@ public sealed class CleanupWorkflowService
 
     public ForceRemovalExecutionResult ExecuteForceRemoval(ForceRemovalPlan plan, string jobId, IEnumerable<string>? selectedPaths = null)
     {
+        if (!_policy.Document.AllowForceRemoval)
+        {
+            _audit.RecordBlocked("ForceRemoval", plan.Query, "策略已关闭强制卸载");
+            var blockedDetails = plan.Targets
+                .Select(t => new ForceRemovalItemResult(t, "Skipped", "策略已关闭强制卸载"))
+                .ToList();
+            return new ForceRemovalExecutionResult(0, plan.Targets.Count, 0, blockedDetails);
+        }
+
         var allowed = selectedPaths?.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var result = _forceExecutor.Execute(plan, jobId, includeRegistry: false, allowedPaths: allowed);
+        var policySkippedTargets = plan.Targets
+            .Where(t => _policy.IsPathBlocked(t.Path) && (allowed is null || allowed.Contains(t.Path)))
+            .ToList();
+        foreach (var blocked in policySkippedTargets)
+        {
+            _audit.RecordBlocked("ForceRemoval", blocked.Path, "位于自定义保护目录，已跳过");
+        }
+
+        var filteredPlan = plan with
+        {
+            Targets = plan.Targets.Where(t => !_policy.IsPathBlocked(t.Path)).ToList(),
+        };
+        var result = _forceExecutor.Execute(filteredPlan, jobId, includeRegistry: false, allowedPaths: allowed);
 
         // Handle registry / uninstall entries through elevated helper (with backup).
-        int regRemoved = 0, regSkipped = 0, regFailed = 0;
+        int regRemoved = 0, regSkipped = policySkippedTargets.Count, regFailed = 0;
         var details = result.Details.ToList();
+        details.AddRange(policySkippedTargets.Select(t => new ForceRemovalItemResult(t, "Skipped", "位于自定义保护目录，已跳过")));
 
-        foreach (var target in plan.Targets)
+        foreach (var target in filteredPlan.Targets)
         {
             if (target.Kind is not (ForceRemovalKind.RegistryKey or ForceRemovalKind.UninstallEntry))
             {
@@ -781,7 +954,108 @@ public sealed class CleanupWorkflowService
     public RulePackUpdateResult UpdateRulesFromFile(string sourcePath, string? sha256 = null) =>
         _ruleUpdater.UpdateFromFile(sourcePath, ResolveAgentRulesPath() ?? Path.Combine(AppContext.BaseDirectory, "docs", "api", "agent-rules.json"), sha256);
 
-    public bool ScheduleDelayedDelete(string path, bool folder = false) => _delayedDeleter.ScheduleDelete(path, folder);
+    public bool ScheduleDelayedDelete(string path, bool folder = false, string? sourceTask = null) =>
+        _delayedDeleter.ScheduleDelete(path, folder, sourceTask);
+
+    public PendingQueueSnapshot ListPendingDeletes() => _delayedDeleter.ListQueue();
+
+    public PendingQueueCancelResult CancelPendingDelete(PendingQueueEntry entry) => _delayedDeleter.CancelEntry(entry);
+
+    public IReadOnlyList<ServiceGovernanceItem> ListGovernanceServices() => _background.ListServices();
+
+    public IReadOnlyList<DisabledServiceRecord> ListDisabledServices() => _background.ListDisabledServices();
+
+    public GovernanceResult DisableGovernanceService(string serviceName)
+    {
+        var jobId = "svc-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N")[..4];
+        _undoLog.BeginJob(jobId, "Service", serviceName);
+        var result = _background.DisableService(serviceName, jobId);
+        _undoLog.Append(jobId, new UndoLogEntry(
+            "DisableService",
+            serviceName,
+            RiskLevel.High,
+            result.Ok ? "Disabled" : "Fail",
+            result.Id,
+            result.Message,
+            DateTime.UtcNow));
+        return result;
+    }
+
+    public GovernanceResult RestoreGovernanceService(string id) => _background.RestoreService(id);
+
+    public IReadOnlyList<ScheduledTaskGovernanceItem> ListGovernanceTasks() => _background.ListScheduledTasks();
+
+    public IReadOnlyList<DisabledTaskRecord> ListDisabledGovernanceTasks() => _background.ListDisabledTasks();
+
+    public GovernanceResult DisableGovernanceTask(string taskPath)
+    {
+        var jobId = "task-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N")[..4];
+        _undoLog.BeginJob(jobId, "ScheduledTask", taskPath);
+        var result = _background.DisableScheduledTask(taskPath, jobId);
+        _undoLog.Append(jobId, new UndoLogEntry(
+            "DisableScheduledTask",
+            taskPath,
+            RiskLevel.High,
+            result.Ok ? "Disabled" : "Fail",
+            result.Id,
+            result.Message,
+            DateTime.UtcNow));
+        return result;
+    }
+
+    public GovernanceResult RestoreGovernanceTask(string id) => _background.RestoreScheduledTask(id);
+
+    public IReadOnlyList<ExtensionGovernanceItem> ListGovernanceExtensions() => _background.ListExtensions();
+
+    public ExtensionActionResult DisableExtension(ExtensionGovernanceItem item)
+    {
+        if (!item.Enabled)
+        {
+            return ExtensionActionResult.FromOk(item.InstallPath, "Already disabled");
+        }
+
+        var jobId = "ext-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N")[..4];
+        _undoLog.BeginJob(jobId, "Extension", item.Name);
+        var result = new BrowserExtensionRemover().DisableChromium(item.InstallPath);
+        _undoLog.Append(jobId, new UndoLogEntry(
+            "DisableExtension",
+            item.InstallPath,
+            RiskLevel.Low,
+            result.Ok ? "Disabled" : "Fail",
+            null,
+            result.Message,
+            DateTime.UtcNow));
+        return result;
+    }
+
+    public ExtensionActionResult EnableExtension(ExtensionGovernanceItem item)
+    {
+        var jobId = "ext-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N")[..4];
+        _undoLog.BeginJob(jobId, "Extension", item.Name);
+        var result = new BrowserExtensionRemover().EnableChromium(item.InstallPath);
+        _undoLog.Append(jobId, new UndoLogEntry(
+            "EnableExtension",
+            item.InstallPath,
+            RiskLevel.Low,
+            result.Ok ? "Enabled" : "Fail",
+            null,
+            result.Message,
+            DateTime.UtcNow));
+        return result;
+    }
+
+    public ExtensionActionResult RemoveExtension(ExtensionGovernanceItem item)
+    {
+        var jobId = "ext-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N")[..4];
+        var browserExt = new BrowserExtension(item.Browser, item.Profile, item.ExtensionId, item.Name, item.Version, item.InstallPath);
+        var result = new BrowserExtensionRemover().Remove(browserExt, _quarantineManager.Root);
+        if (!result.Ok)
+        {
+            _audit.RecordBlocked("RemoveExtension", item.InstallPath, result.Message ?? "移除扩展失败");
+        }
+
+        return result;
+    }
 
     public IReadOnlyList<AgentLayerItem> PlanAgentLayers(AgentCleanupRule rule) =>
         _agentPlanner.BuildPlan(rule);
@@ -814,6 +1088,16 @@ public sealed class CleanupWorkflowService
         {
             processed++;
             var sensitive = AgentLayerClassifier.IsCredentialOrModel(layer.LayerName);
+            if (sensitive && !_policy.Document.AllowAgentSensitive)
+            {
+                skipped++;
+                const string policyReason = "策略已关闭 Agent 敏感层清理（L4/L5）";
+                _audit.RecordBlocked("CleanupAgentSensitive", layer.TargetPath, policyReason);
+                reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Skipped", layer.Notes, policyReason));
+                _undoLog.Append(jobId, new UndoLogEntry("Skip", layer.TargetPath, layer.Risk, policyReason, null, layer.Notes, DateTime.UtcNow));
+                continue;
+            }
+
             if (sensitive && !backupReady)
             {
                 skipped++;
@@ -835,7 +1119,9 @@ public sealed class CleanupWorkflowService
             if (_policy.IsPathBlocked(layer.TargetPath))
             {
                 skipped++;
+                _audit.RecordBlocked("CleanupAgent", layer.TargetPath, "位于受保护目录或被用户策略阻止");
                 reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Skipped", null, "Blocked by policy"));
+                _undoLog.Append(jobId, new UndoLogEntry("Skip", layer.TargetPath, layer.Risk, "Blocked by policy", null, layer.LayerName, DateTime.UtcNow));
                 continue;
             }
 

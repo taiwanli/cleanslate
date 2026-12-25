@@ -33,6 +33,14 @@
                     <RadioButton x:Name="NavHome" Style="{StaticResource NavButton}" Content="软件清理" Checked="NavHome_Checked" />
                     <RadioButton x:Name="NavDeep" Style="{StaticResource NavButton}"
                                  Content="深度清理" Checked="NavDeep_Checked" />
+                    <RadioButton x:Name="NavHistory" Style="{StaticResource NavButton}"
+                                 Content="历史与恢复" Checked="NavHistory_Checked" />
+                    <RadioButton x:Name="NavBackground" Style="{StaticResource NavButton}"
+                                 Content="后台治理" Checked="NavBackground_Checked" />
+                    <RadioButton x:Name="NavHealth" Style="{StaticResource NavButton}"
+                                 Content="软件体检" Checked="NavHealth_Checked" />
+                    <RadioButton x:Name="NavPolicy" Style="{StaticResource NavButton}"
+                                 Content="策略与保护" Checked="NavPolicy_Checked" />
                     <RadioButton x:Name="NavTools" Style="{StaticResource NavButton}"
                                  Content="工具箱" Checked="NavTools_Checked" />
                     <RadioButton x:Name="NavSettings" Style="{StaticResource NavButton}"
@@ -336,35 +344,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource SoftwareRow}">
-                                <StackPanel>
-                                    <TextBlock Text="启动项管理" FontSize="15" FontWeight="SemiBold"
-                                               Foreground="{StaticResource InkPrimaryBrush}" />
-                                    <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,8" TextWrapping="Wrap"
-                                               Text="禁用不会永久删除启动项：注册表值会保存到本地备份，启动文件夹快捷方式会移动到备份目录，可随时恢复。" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <Button x:Name="BtnReloadStartup" Content="刷新启动项" Style="{StaticResource NeuButton}" Click="BtnReloadStartup_Click" />
-                                        <Button x:Name="BtnDisableStartup" Content="禁用所选" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnDisableStartup_Click" />
-                                        <Button x:Name="BtnRestoreStartup" Content="恢复已禁用项" Style="{StaticResource NeuButtonPrimary}" Margin="8,0,0,0" Click="BtnRestoreStartup_Click" />
-                                    </StackPanel>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
-                                            <TextBlock Text="当前启用的启动项" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
-                                            <ListBox x:Name="StartupListBox" Height="130" DisplayMemberPath="Name" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="6,0,0,0">
-                                            <TextBlock Text="已禁用（可恢复）" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
-                                            <ListBox x:Name="DisabledStartupListBox" Height="130" DisplayMemberPath="Name" />
-                                        </StackPanel>
-                                    </Grid>
-                                    <TextBlock x:Name="StartupDetail" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </Border>
-
+                            
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
                                     <TextBlock Text="浏览器扩展" FontSize="15" FontWeight="SemiBold"
@@ -394,6 +374,276 @@
                                         <Button x:Name="BtnRelocRollback" Content="回滚" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnRelocRollback_Click" />
                                     </StackPanel>
                                     <TextBlock x:Name="RelocDetail" Style="{StaticResource CaptionText}" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- HISTORY & RECOVERY CENTER -->
+                <Grid x:Name="PageHistory" Visibility="Collapsed" Grid.Row="0" Grid.RowSpan="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                        <TextBlock Text="历史与恢复中心" Style="{StaticResource TitleText}" />
+                        <TextBlock x:Name="HistorySummaryText" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                        <Button x:Name="BtnHistoryRefresh" Content="刷新历史" Style="{StaticResource NeuButton}" Click="BtnHistoryRefresh_Click" />
+                        <Button x:Name="BtnHistoryRestoreTask" Content="恢复整个任务" Style="{StaticResource NeuButtonPrimary}" Margin="8,0,0,0" Click="BtnHistoryRestoreTask_Click" />
+                        <Button x:Name="BtnHistoryRestoreItem" Content="恢复所选条目" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnHistoryRestoreItem_Click" />
+                    </StackPanel>
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.2*" />
+                            <ColumnDefinition Width="1.1*" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock Text="历史任务" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                            <ListBox x:Name="HistoryTaskList" DisplayMemberPath="DisplayText" SelectionChanged="HistoryTaskList_SelectionChanged"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                            <TextBlock Text="任务条目" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                            <ListBox x:Name="HistoryItemList" DisplayMemberPath="DisplayText" Height="260"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                            <TextBlock Text="恢复预览（实时检查冲突、备份与保护服务）" Style="{StaticResource CaptionText}" Margin="0,10,0,4" TextWrapping="Wrap" />
+                            <ListBox x:Name="HistoryPreviewList" Height="170" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,2">
+                                            <TextBlock FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" Text="{Binding Action}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Style="{StaticResource CaptionText}" Text="{Binding Target}" TextWrapping="Wrap" />
+                                            <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap">
+                                                <Run Text="{Binding State}" /> · <Run Text="{Binding Message}" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="恢复说明" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                            <TextBlock x:Name="HistoryPreviewText" Style="{StaticResource BodyText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Grid.Row="3" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap"
+                               Text="恢复不会覆盖目标位置已有文件；冲突条目会被跳过并标记为部分恢复。注册表与服务恢复可能需要管理员权限。" />
+                </Grid>
+
+                <!-- BACKGROUND GOVERNANCE CENTER -->
+                <Grid x:Name="PageBackground" Visibility="Collapsed" Grid.Row="0" Grid.RowSpan="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                        <TextBlock Text="启动与后台治理中心" Style="{StaticResource TitleText}" />
+                        <TextBlock x:Name="BackgroundSummaryText" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                        <Button x:Name="BtnReloadBackground" Content="刷新治理项" Style="{StaticResource NeuButton}" Click="BtnReloadBackground_Click" />
+                    </StackPanel>
+                    <TabControl Grid.Row="2" Background="Transparent" BorderThickness="0">
+                        <TabItem Header="启动项">
+                            <StackPanel Margin="8">
+                                <TextBlock Style="{StaticResource CaptionText}" Margin="0,0,0,8" TextWrapping="Wrap"
+                                           Text="禁用不会永久删除启动项：注册表值会保存到本地备份，启动文件夹快捷方式会移动到备份目录，可随时恢复。" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Button x:Name="BtnReloadStartup" Content="刷新启动项" Style="{StaticResource NeuButton}" Click="BtnReloadStartup_Click" />
+                                    <Button x:Name="BtnDisableStartup" Content="禁用所选" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnDisableStartup_Click" />
+                                    <Button x:Name="BtnRestoreStartup" Content="恢复已禁用项" Style="{StaticResource NeuButtonPrimary}" Margin="8,0,0,0" Click="BtnRestoreStartup_Click" />
+                                </StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                        <TextBlock Text="当前启用的启动项" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <ListBox x:Name="StartupListBox" Height="220" DisplayMemberPath="Name" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                                        <TextBlock Text="已禁用（可恢复）" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                        <ListBox x:Name="DisabledStartupListBox" Height="220" DisplayMemberPath="Name" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock x:Name="StartupDetail" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </TabItem>
+                        <TabItem Header="服务">
+                            <Grid Margin="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="系统服务（系统保护项不可禁用）" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ListBox x:Name="GovernanceServiceList" Height="300" DisplayMemberPath="DisplayText" />
+                                    <Button x:Name="BtnDisableGovernanceService" Content="禁用所选服务" Style="{StaticResource NeuButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Click="BtnDisableGovernanceService_Click" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="已禁用服务（可恢复）" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ListBox x:Name="DisabledServiceList" Height="300" DisplayMemberPath="DisplayText" />
+                                    <Button x:Name="BtnRestoreGovernanceService" Content="恢复所选服务" Style="{StaticResource NeuButtonPrimary}" HorizontalAlignment="Left" Margin="0,8,0,0" Click="BtnRestoreGovernanceService_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="计划任务">
+                            <Grid Margin="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="计划任务（\Microsoft 路径受保护）" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ListBox x:Name="GovernanceTaskList" Height="300" DisplayMemberPath="DisplayText" />
+                                    <Button x:Name="BtnDisableGovernanceTask" Content="禁用所选任务" Style="{StaticResource NeuButton}" HorizontalAlignment="Left" Margin="0,8,0,0" Click="BtnDisableGovernanceTask_Click" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="已禁用任务（先导出 XML 备份）" Style="{StaticResource CaptionText}" Margin="0,0,0,4" />
+                                    <ListBox x:Name="DisabledTaskList" Height="300" DisplayMemberPath="DisplayText" />
+                                    <Button x:Name="BtnRestoreGovernanceTask" Content="恢复所选任务" Style="{StaticResource NeuButtonPrimary}" HorizontalAlignment="Left" Margin="0,8,0,0" Click="BtnRestoreGovernanceTask_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="浏览器扩展">
+                            <Grid Margin="8">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <ListBox x:Name="GovernanceExtensionList" Grid.Row="0" DisplayMemberPath="DisplayText" />
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button x:Name="BtnDisableGovernanceExtension" Content="禁用所选" Style="{StaticResource NeuButton}" Click="BtnDisableGovernanceExtension_Click" />
+                                    <Button x:Name="BtnEnableGovernanceExtension" Content="重新启用" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnEnableGovernanceExtension_Click" />
+                                    <Button x:Name="BtnRemoveGovernanceExtension" Content="移入隔离区" Style="{StaticResource NeuButtonDanger}" Margin="8,0,0,0" Click="BtnRemoveGovernanceExtension_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="待重启删除队列">
+                            <Grid Margin="8">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                                    <Button x:Name="BtnReloadPending" Content="刷新队列" Style="{StaticResource NeuButton}" Click="BtnReloadPending_Click" />
+                                    <Button x:Name="BtnCancelPending" Content="取消所选删除" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnCancelPending_Click" />
+                                </DockPanel>
+                                <ListBox x:Name="PendingDeleteList" Grid.Row="1" DisplayMemberPath="DisplayText" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                                <TextBlock Grid.Row="2" x:Name="PendingQueueSummaryText" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                            </Grid>
+                        </TabItem>
+                    </TabControl>
+                </Grid>
+
+                <!-- HEALTH INSPECTION 2.0 -->
+                <Grid x:Name="PageHealth" Visibility="Collapsed" Grid.Row="0" Grid.RowSpan="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                        <TextBlock Text="软件健康体检 2.0" Style="{StaticResource TitleText}" />
+                        <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="只读巡检：孤儿残留、失效快捷方式、启动项变化。按保护策略分级，不会自动删除任何文件。" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                        <Button x:Name="BtnHealth2Run" Content="开始巡检" Style="{StaticResource NeuButtonPrimary}" Click="BtnHealth2Run_Click" />
+                        <Button x:Name="BtnHealth2Cancel" Content="取消巡检" Style="{StaticResource NeuButton}" Margin="8,0,0,0" IsEnabled="False" Click="BtnHealth2Cancel_Click" />
+                        <Button x:Name="BtnHealth2Go" Content="前往深度清理审阅" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnHealth2Go_Click" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                        <TextBlock x:Name="HealthInspectionSummaryText" Style="{StaticResource BodyText}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="HealthInspectionCompareText" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ListBox x:Name="HealthFindingList" Grid.Row="3" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SoftwareRow}">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource CaptionText}" Text="{Binding GradeText}" Margin="12,0,0,0" />
+                                            <TextBlock FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis">
+                                                <Run Text="{Binding Category}" /> · <Run Text="{Binding Title}" />
+                                            </TextBlock>
+                                        </DockPanel>
+                                        <TextBlock Style="{StaticResource CaptionText}" Text="{Binding Location}" TextWrapping="Wrap" />
+                                        <TextBlock Style="{StaticResource CaptionText}" Text="{Binding Detail}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Grid.Row="4" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap"
+                               Text="巡检快照保存在本地健康检查目录，用于下次对比启动项与发现变化；取消的巡检不写快照。" />
+                </Grid>
+
+                <!-- POLICY & PROTECTION CENTER -->
+                <Grid x:Name="PagePolicy" Visibility="Collapsed" Grid.Row="0" Grid.RowSpan="2">
+                    <ScrollViewer ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="策略与保护中心" Style="{StaticResource TitleText}" />
+                            <TextBlock x:Name="PolicySummaryText" Style="{StaticResource BodyText}" Margin="0,4,0,12" TextWrapping="Wrap" />
+
+                            <Border Style="{StaticResource SoftwareRow}">
+                                <StackPanel>
+                                    <TextBlock Text="保护开关" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <CheckBox x:Name="ChkPolicyBatch" Content="允许批量卸载（关闭后批量卸载入口禁用并在执行时二次拦截）" Margin="0,8,0,0" Checked="PolicyToggle_Changed" Unchecked="PolicyToggle_Changed" />
+                                    <CheckBox x:Name="ChkPolicyRegistry" Content="允许注册表 / COM 删除（关闭后深清时跳过并写审计）" Margin="0,6,0,0" Checked="PolicyToggle_Changed" Unchecked="PolicyToggle_Changed" />
+                                    <CheckBox x:Name="ChkPolicyAgent" Content="允许清理 Agent L4/L5 凭据与模型层（关闭后即使确认也拒绝）" Margin="0,6,0,0" Checked="PolicyToggle_Changed" Unchecked="PolicyToggle_Changed" />
+                                    <CheckBox x:Name="ChkPolicyForce" Content="允许强制卸载（关闭后强制卸载入口禁用并拒绝执行）" Margin="0,6,0,0" Checked="PolicyToggle_Changed" Unchecked="PolicyToggle_Changed" />
+                                    <WrapPanel Margin="0,10,0,0">
+                                        <Button x:Name="BtnImportPolicy" Content="导入策略…" Style="{StaticResource NeuButton}" Click="BtnImportPolicy_Click" />
+                                        <Button x:Name="BtnExportPolicy" Content="导出策略…" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnExportPolicy_Click" />
+                                        <Button x:Name="BtnResetPolicy" Content="恢复默认策略" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnResetPolicy_Click" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="PolicyDetail" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SoftwareRow}">
+                                <StackPanel>
+                                    <TextBlock Text="自定义保护目录" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,8" TextWrapping="Wrap"
+                                               Text="保护目录及其子目录中的文件不会被清理或强制卸载。请输入本机完全限定的目录，例如 D:\重要资料。" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBox x:Name="ProtectDirBox" Style="{StaticResource NeuTextBox}" Width="380" />
+                                        <Button x:Name="BtnAddProtectDir" Content="添加保护目录" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnAddProtectDir_Click" />
+                                        <Button x:Name="BtnRemoveProtectDir" Content="移除所选" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnRemoveProtectDir_Click" />
+                                    </StackPanel>
+                                    <ListBox x:Name="ProtectedDirList" Height="100" Margin="0,8,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SoftwareRow}">
+                                <StackPanel>
+                                    <TextBlock Text="策略执行卡片" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock x:Name="PolicyBatchSummary" Style="{StaticResource CaptionText}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="PolicyRegistrySummary" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="PolicyAgentSummary" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="PolicyForceSummary" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SoftwareRow}">
+                                <StackPanel>
+                                    <TextBlock Text="策略审计记录" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock x:Name="PolicyAuditSummaryText" Style="{StaticResource CaptionText}" Margin="0,4,0,6" TextWrapping="Wrap" />
+                                    <ListBox x:Name="PolicyAuditList" Height="160" DisplayMemberPath="DisplayText" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                                    <TextBlock Style="{StaticResource CaptionText}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                               Text="审计日志为本地 JSONL，只记录时间、操作、目标路径与原因，不记录文件内容。" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -461,6 +711,17 @@
                                         <Button x:Name="BtnImportRules" Content="导入规则文件…" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnImportRules_Click" />
                                     </StackPanel>
                                     <TextBlock x:Name="RuleDetail" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                                    <Border Margin="0,10,0,0" Padding="10" BorderThickness="1" CornerRadius="8">
+                                        <StackPanel>
+                                            <TextBlock Text="通用卸载规则包" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                            <TextBlock x:Name="RulePackSummaryText" Style="{StaticResource CaptionText}" Margin="0,4,0,6" TextWrapping="Wrap" />
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button x:Name="BtnImportUninstallRulePack" Content="导入卸载规则包…" Style="{StaticResource NeuButton}" Click="BtnImportUninstallRulePack_Click" />
+                                                <Button x:Name="BtnExportUninstallRulePack" Content="导出当前规则…" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnExportUninstallRulePack_Click" />
+                                            </StackPanel>
+                                            <TextBlock x:Name="UninstallRuleDetail" Style="{StaticResource CaptionText}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
                                     <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                                         <TextBlock x:Name="VersionText" VerticalAlignment="Center" Margin="0,0,12,0" />
                                         <CheckBox x:Name="AutoUpdateCheck" Content="启动时检查更新" VerticalAlignment="Center"
@@ -470,6 +731,14 @@
                                                 Visibility="Collapsed" Click="BtnOpenRelease_Click" />
                                     </StackPanel>
                                     <TextBlock x:Name="UpdateDetail" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                        <Button x:Name="BtnDownloadUpdate" Content="下载并校验更新" Style="{StaticResource NeuButton}" Click="BtnDownloadUpdate_Click" />
+                                        <Button x:Name="BtnApplyUpdate" Content="安装暂存更新…" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnApplyUpdate_Click" />
+                                        <Button x:Name="BtnRollbackUpdate" Content="回滚上次安装" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnRollbackUpdate_Click" />
+                                        <Button x:Name="BtnOpenStaging" Content="打开暂存目录" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnOpenStaging_Click" />
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource CaptionText}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                               Text="应用内更新只接受 HTTPS 下载、RSA 签名清单与 SHA-256 一致的安装包；安装与回滚均需二次确认。" />
                                 </StackPanel>
                             </Border>
 

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "name": "CleanSlate built-in uninstall rules",
+  "version": "1.0.0",
+  "updatedUtc": "2026-12-25T00:00:00Z",
+  "rules": [
+    {
+      "id": "7zip",
+      "displayName": "7-Zip",
+      "matchNames": [ "7-Zip" ],
+      "publisher": "Igor Pavlov",
+      "silentUninstallArgs": "/S",
+      "processes": [ "7zFM", "7zG" ],
+      "leftoverPaths": [
+        "%ProgramFiles%\\7-Zip",
+        "%LocalAppData%\\7-Zip"
+      ],
+      "registryKeys": [
+        "HKLM\\SOFTWARE\\7-Zip",
+        "HKCU\\Software\\7-Zip"
+      ],
+      "services": [],
+      "scheduledTasks": [],
+      "riskNotes": [ "卸载前请关闭正在运行的 7-Zip 窗口。" ]
+    },
+    {
+      "id": "notepad-plus-plus",
+      "displayName": "Notepad++",
+      "matchNames": [ "Notepad++" ],
+      "publisher": "Notepad++ Team",
+      "silentUninstallArgs": "/S",
+      "processes": [ "notepad++" ],
+      "leftoverPaths": [
+        "%ProgramFiles%\\Notepad++",
+        "%AppData%\\Notepad++",
+        "%LocalAppData%\\Notepad++"
+      ],
+      "registryKeys": [
+        "HKCU\\Software\\Notepad++"
+      ],
+      "services": [],
+      "scheduledTasks": [],
+      "riskNotes": [ "用户配置与插件目录会按规则进入隔离区，可恢复。" ]
+    },
+    {
+      "id": "vlc",
+      "displayName": "VLC media player",
+      "matchNames": [ "VLC media player", "VLC" ],
+      "publisher": "VideoLAN",
+      "silentUninstallArgs": "/L=1033 /S",
+      "processes": [ "vlc" ],
+      "leftoverPaths": [
+        "%ProgramFiles%\\VideoLAN",
+        "%AppData%\\vlc"
+      ],
+      "registryKeys": [
+        "HKCU\\Software\\VideoLAN"
+      ],
+      "services": [],
+      "scheduledTasks": [],
+      "riskNotes": []
+    },
+    {
+      "id": "git-for-windows",
+      "displayName": "Git for Windows",
+      "matchNames": [ "Git" ],
+      "publisher": "The Git Development Community",
+      "silentUninstallArgs": "/VERYSILENT /NORESTART /NOCANCEL /SP-",
+      "processes": [ "git", "git-bash" ],
+      "leftoverPaths": [
+        "%ProgramFiles%\\Git",
+        "%LocalAppData%\\Programs\\Git"
+      ],
+      "registryKeys": [
+        "HKLM\\SOFTWARE\\GitForWindows"
+      ],
+      "services": [],
+      "scheduledTasks": [],
+      "riskNotes": [ "规则不会删除用户仓库或文档目录中的文件。" ]
+    },
+    {
+      "id": "winrar",
+      "displayName": "WinRAR",
+      "matchNames": [ "WinRAR" ],
+      "publisher": "win.rar GmbH",
+      "silentUninstallArgs": "/S",
+      "processes": [ "WinRAR", "RarExtLoader" ],
+      "leftoverPaths": [
+        "%ProgramFiles%\\WinRAR",
+        "%AppData%\\WinRAR"
+      ],
+      "registryKeys": [
+        "HKCU\\Software\\WinRAR"
+      ],
+      "services": [],
+      "scheduledTasks": [],
+      "riskNotes": []
+    }
+  ]
+}

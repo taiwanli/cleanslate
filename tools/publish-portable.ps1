@@ -43,8 +43,13 @@ Publish-One "src\CleanSlate.Cli\CleanSlate.Cli.csproj" "$Output\Cli"
 Publish-One "src\CleanSlate.ElevatedHelper\CleanSlate.ElevatedHelper.csproj" "$Output\Helper"
 
 # Bundle rules + docs
-New-Item -ItemType Directory -Force -Path "$Output\rules", "$Output\docs" | Out-Null
+New-Item -ItemType Directory -Force -Path "$Output\rules", "$Output\App\rules", "$Output\docs" | Out-Null
 Copy-Item docs\api\agent-rules.json "$Output\rules\" -Force -ErrorAction SilentlyContinue
+if (Test-Path "docs\rules\uninstall-rules.json") {
+    Copy-Item "docs\rules\uninstall-rules.json" "$Output\rules\" -Force
+    Copy-Item "docs\rules\uninstall-rules.json" "$Output\App\rules\" -Force
+}
+Copy-Item docs\release\update-public-key.pem "$Output\docs\" -Force -ErrorAction SilentlyContinue
 Copy-Item README.md "$Output\docs\" -Force -ErrorAction SilentlyContinue
 Copy-Item CHANGELOG.md "$Output\docs\" -Force -ErrorAction SilentlyContinue
 Copy-Item docs\PRIVACY.md "$Output\docs\" -Force -ErrorAction SilentlyContinue

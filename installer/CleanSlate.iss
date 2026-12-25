@@ -2,7 +2,7 @@
 ; Build: tools\build-installer.ps1
 
 #define MyAppName "简卸"
-#define MyAppVersion "0.4.0"
+#define MyAppVersion "0.5.0"
 #define MyAppPublisher "CleanSlate Project"
 #define MyAppExeName "CleanSlate.exe"
 #define PublishDir "..\dist\App"

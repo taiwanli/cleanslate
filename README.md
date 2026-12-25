@@ -60,7 +60,7 @@ dotnet test CleanSlate.sln
 
 ## 版本
 
-SemVer：`0.4.0`。详见 [docs/git-ops.md](docs/git-ops.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+SemVer：`0.5.0`。详见 [docs/git-ops.md](docs/git-ops.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 发布与质量
 

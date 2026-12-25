@@ -17,6 +17,26 @@ public sealed class PolicyWhitelist
 
     public PolicyDocument Document { get; private set; } = PolicyDocument.Default();
 
+    public void Reload(string? path = null)
+    {
+        path ??= DefaultPath();
+        if (!File.Exists(path))
+        {
+            Document = PolicyDocument.Default();
+            return;
+        }
+
+        try
+        {
+            var doc = JsonSerializer.Deserialize<PolicyDocument>(File.ReadAllText(path), Json);
+            Document = doc is null ? PolicyDocument.Default() : Normalize(doc);
+        }
+        catch
+        {
+            Document = PolicyDocument.Default();
+        }
+    }
+
     public static PolicyWhitelist Load(string? path = null)
     {
         var service = new PolicyWhitelist();
@@ -38,6 +58,45 @@ public sealed class PolicyWhitelist
         }
 
         return service;
+    }
+
+    public void Update(Func<PolicyDocument, PolicyDocument> updater)
+    {
+        Document = Normalize(updater(Document));
+    }
+
+    public void ResetToDefault()
+    {
+        Document = PolicyDocument.Default();
+    }
+
+    public static bool TryReadFile(string path, out PolicyDocument? document, out string? error)
+    {
+        document = null;
+        error = null;
+        try
+        {
+            if (!File.Exists(path))
+            {
+                error = "策略文件不存在。";
+                return false;
+            }
+
+            var doc = JsonSerializer.Deserialize<PolicyDocument>(File.ReadAllText(path), Json);
+            if (doc is null)
+            {
+                error = "策略文件为空。";
+                return false;
+            }
+
+            document = Normalize(doc);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "策略文件格式无效：" + ex.Message;
+            return false;
+        }
     }
 
     public void Save(string? path = null)
@@ -78,6 +137,14 @@ public sealed class PolicyWhitelist
         }
 
         var p = PathSafetyPolicy.NormalizePath(path);
+        foreach (var dir in Document.ProtectedDirectories)
+        {
+            if (IsUnderDirectory(p, dir))
+            {
+                return true;
+            }
+        }
+
         foreach (var rawPattern in Document.BlockedPathPatterns)
         {
             if (string.IsNullOrWhiteSpace(rawPattern))
@@ -135,7 +202,35 @@ public sealed class PolicyWhitelist
         AllowSoftwareNames: doc.AllowSoftwareNames ?? [],
         DenySoftwareNames: doc.DenySoftwareNames ?? [],
         AllowBatchUninstall: doc.AllowBatchUninstall,
-        AllowRegistryDelete: doc.AllowRegistryDelete);
+        AllowRegistryDelete: doc.AllowRegistryDelete)
+    {
+        ProtectedDirectories = (doc.ProtectedDirectories ?? [])
+            .Where(d => !string.IsNullOrWhiteSpace(d))
+            .Select(d => d.Trim().TrimEnd('\\', '/'))
+            .Where(d => d.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList(),
+        AllowAgentSensitive = doc.AllowAgentSensitive,
+        AllowForceRemoval = doc.AllowForceRemoval,
+    };
+
+    private static bool IsUnderDirectory(string normalizedPath, string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return false;
+        }
+
+        var dir = PathSafetyPolicy.NormalizePath(directory.Trim()).TrimEnd('\\');
+        if (dir.Length < 3 || !char.IsLetter(dir[0]) || dir[1] != ':' || dir[2] != '\\')
+        {
+            return false;
+        }
+
+        var p = normalizedPath.TrimEnd('\\');
+        return p.Equals(dir, StringComparison.OrdinalIgnoreCase)
+            || p.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string DefaultPath() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CleanSlate", "policy.json");
@@ -148,6 +243,15 @@ public sealed record PolicyDocument(
     bool AllowBatchUninstall,
     bool AllowRegistryDelete)
 {
+    /// <summary>User-configured protected directories. Deletion/cleanup skips these trees.</summary>
+    public IReadOnlyList<string> ProtectedDirectories { get; init; } = [];
+
+    /// <summary>When false, Agent L4/L5 credential/model cleanup is refused even with explicit confirmation.</summary>
+    public bool AllowAgentSensitive { get; init; } = true;
+
+    /// <summary>When false, force-removal execution is refused.</summary>
+    public bool AllowForceRemoval { get; init; } = true;
+
     public static PolicyDocument Default() => new(
         BlockedPathPatterns:
         [

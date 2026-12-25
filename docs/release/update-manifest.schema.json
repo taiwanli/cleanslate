@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/taiwanli/cleanslate/docs/release/update-manifest.schema.json",
+  "title": "CleanSlate signed update manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "assetName",
+    "downloadUrl",
+    "sha256",
+    "signatureAlgorithm",
+    "signature",
+    "size"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+([+-][0-9A-Za-z.-]+)?$",
+      "description": "版本号，必须与 GitHub Release 的 tag 去掉 v 前缀后一致。"
+    },
+    "assetName": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\\\]+$",
+      "description": "安装包文件名，不允许包含路径分隔符或 ..。"
+    },
+    "downloadUrl": {
+      "type": "string",
+      "pattern": "^https://",
+      "description": "安装包 HTTPS 地址；应用仅允许 HTTPS，测试可使用本机回环 HTTP。"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "description": "安装包 SHA-256（十六进制，签名载荷中使用小写）。"
+    },
+    "signatureAlgorithm": {
+      "const": "RSA-SHA256"
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1,
+      "contentEncoding": "base64",
+      "description": "对 version\\nassetName\\nsha256小写\\ndownloadUrl 的 RSA-SHA256 PKCS#1 v1.5 签名（Base64）。"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "publishedUtc": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

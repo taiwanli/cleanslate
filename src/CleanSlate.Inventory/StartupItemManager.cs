@@ -51,7 +51,7 @@ public sealed class StartupItemManager
         }
     }
 
-    public StartupOperationResult Disable(StartupItem item)
+    public StartupOperationResult Disable(StartupItem item, string? jobId = null)
     {
         if (item is null || string.IsNullOrWhiteSpace(item.Name) || string.IsNullOrWhiteSpace(item.RegistryPath))
         {
@@ -60,10 +60,10 @@ public sealed class StartupItemManager
 
         if (item.RegistryPath.StartsWith("HK", StringComparison.OrdinalIgnoreCase))
         {
-            return DisableRegistry(item);
+            return DisableRegistry(item, jobId);
         }
 
-        return DisableFolder(item);
+        return DisableFolder(item, jobId);
     }
 
     public StartupOperationResult Restore(string id)
@@ -84,7 +84,7 @@ public sealed class StartupItemManager
             : RestoreRegistry(record);
     }
 
-    private StartupOperationResult DisableRegistry(StartupItem item)
+    private StartupOperationResult DisableRegistry(StartupItem item, string? jobId)
     {
         if (!TryParseRunValue(item.RegistryPath, out var hiveName, out var subKey, out var valueName))
         {
@@ -116,7 +116,10 @@ public sealed class StartupItemManager
                 BackupPath: null,
                 RegistryValueKind: kind,
                 RegistryDataJson: JsonSerializer.Serialize(data, Json),
-                UtcDisabled: DateTime.UtcNow);
+                UtcDisabled: DateTime.UtcNow)
+            {
+                JobId = jobId,
+            };
 
             lock (_gate)
             {
@@ -147,7 +150,7 @@ public sealed class StartupItemManager
         }
     }
 
-    private StartupOperationResult DisableFolder(StartupItem item)
+    private StartupOperationResult DisableFolder(StartupItem item, string? jobId)
     {
         var source = item.RegistryPath;
         if (!IsStartupFolderFile(source) || !File.Exists(source))
@@ -165,7 +168,10 @@ public sealed class StartupItemManager
             BackupPath: backupFile,
             RegistryValueKind: null,
             RegistryDataJson: null,
-            UtcDisabled: DateTime.UtcNow);
+            UtcDisabled: DateTime.UtcNow)
+        {
+            JobId = jobId,
+        };
 
         try
         {
@@ -394,7 +400,11 @@ public sealed record DisabledStartupItem(
     string? BackupPath,
     RegistryValueKind? RegistryValueKind,
     string? RegistryDataJson,
-    DateTime UtcDisabled);
+    DateTime UtcDisabled)
+{
+    /// <summary>Optional cleanup-job id linking this disable action to the history/recovery center.</summary>
+    public string? JobId { get; init; }
+}
 
 public sealed record StartupOperationResult(bool Success, string Message, string? ErrorCode = null)
 {

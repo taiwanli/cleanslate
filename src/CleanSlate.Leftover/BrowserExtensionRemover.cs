@@ -84,7 +84,9 @@ public sealed class BrowserExtensionRemover
         }
     }
 
-    public ExtensionActionResult Remove(BrowserExtension extension)
+    public ExtensionActionResult Remove(BrowserExtension extension) => Remove(extension, null);
+
+    public ExtensionActionResult Remove(BrowserExtension extension, string? quarantineRoot)
     {
         if (string.IsNullOrWhiteSpace(extension.InstallPath))
         {
@@ -113,7 +115,7 @@ public sealed class BrowserExtensionRemover
                 return ExtensionActionResult.Fail(extension.InstallPath, "E_NOT_FOUND");
             }
 
-            var svc = new QuarantineService();
+            var svc = new QuarantineService(quarantineRoot);
             var jobId = "ext-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
             var result = svc.QuarantineFolder(target, jobId, "Browser extension removal");
             if (!result.Success)

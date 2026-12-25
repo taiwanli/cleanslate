@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using CleanSlate.App.Services;
 using CleanSlate.App.ViewModels;
+using CleanSlate.Core;
 using CleanSlate.Uninstall;
 using Microsoft.Win32;
 
@@ -17,6 +18,8 @@ public partial class MainWindow : Window
     private string _quarantineReturnPage = "Settings";
     private bool _initializing = true;
     private bool _startupLoaded;
+    private bool _backgroundLoaded;
+    private bool _policyLoaded;
 
     public MainWindow()
     {
@@ -27,6 +30,18 @@ public partial class MainWindow : Window
         QuarantineList.ItemsSource = _viewModel.QuarantineItems;
         StartupListBox.ItemsSource = _viewModel.StartupItems;
         DisabledStartupListBox.ItemsSource = _viewModel.DisabledStartupItems;
+        HistoryTaskList.ItemsSource = _viewModel.HistoryTasks;
+        HistoryItemList.ItemsSource = _viewModel.HistoryItems;
+        HistoryPreviewList.ItemsSource = _viewModel.HistoryPreviewLines;
+        GovernanceServiceList.ItemsSource = _viewModel.GovernanceServices;
+        DisabledServiceList.ItemsSource = _viewModel.DisabledServices;
+        GovernanceTaskList.ItemsSource = _viewModel.GovernanceTasks;
+        DisabledTaskList.ItemsSource = _viewModel.DisabledTasks;
+        GovernanceExtensionList.ItemsSource = _viewModel.GovernanceExtensions;
+        PendingDeleteList.ItemsSource = _viewModel.PendingDeletes;
+        ProtectedDirList.ItemsSource = _viewModel.ProtectedDirectories;
+        PolicyAuditList.ItemsSource = _viewModel.PolicyAuditEntries;
+        HealthFindingList.ItemsSource = _viewModel.HealthFindings;
 
         L.SetCulture("zh-CN");
         if (LangBox is not null && LangBox.Items.Count >= 1) LangBox.SelectedIndex = 0;
@@ -42,6 +57,8 @@ public partial class MainWindow : Window
                 SoftwareList.ItemsSource = _viewModel.FilteredSoftware;
                 UpdateHomeEmpty();
             }
+
+            ApplyViewModelText(e.PropertyName);
         };
         _viewModel.SoftwareScanStateChanged += (_, _) => UpdateScanUi();
     }
@@ -54,11 +71,17 @@ public partial class MainWindow : Window
         _initializing = false;
         UpdateScanUi();
         UpdateHomeEmpty();
+        _viewModel.LoadPolicyUi();
+        _policyLoaded = true;
+        UpdatePolicyUi();
+        RulePackSummaryText.Text = _viewModel.RulePackSummaryText;
 
         await _viewModel.LoadSoftwareDataAsync();
         UpdateHomeEmpty();
         await _viewModel.CheckForUpdatesOnStartupAsync();
         ApplyUpdateInfo(_viewModel.UpdateSummary, _viewModel.UpdateUrl);
+        RulePackSummaryText.Text = _viewModel.RulePackSummaryText;
+        UpdatePolicyUi();
     }
 
     private void SelectRetention(int days)
@@ -84,6 +107,97 @@ public partial class MainWindow : Window
         if (PageTools is not null) PageTools.Visibility = page == "Tools" ? Visibility.Visible : Visibility.Collapsed;
         if (PageSettings is not null) PageSettings.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
         if (PageQuarantine is not null) PageQuarantine.Visibility = page == "Quarantine" ? Visibility.Visible : Visibility.Collapsed;
+        if (PageHistory is not null) PageHistory.Visibility = page == "History" ? Visibility.Visible : Visibility.Collapsed;
+        if (PageBackground is not null) PageBackground.Visibility = page == "Background" ? Visibility.Visible : Visibility.Collapsed;
+        if (PageHealth is not null) PageHealth.Visibility = page == "Health" ? Visibility.Visible : Visibility.Collapsed;
+        if (PagePolicy is not null) PagePolicy.Visibility = page == "Policy" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ApplyViewModelText(string? propertyName)
+    {
+        switch (propertyName)
+        {
+            case nameof(MainViewModel.HistorySummaryText):
+                if (HistorySummaryText is not null) HistorySummaryText.Text = _viewModel.HistorySummaryText;
+                break;
+            case nameof(MainViewModel.HistoryPreviewText):
+                if (HistoryPreviewText is not null) HistoryPreviewText.Text = _viewModel.HistoryPreviewText;
+                break;
+            case nameof(MainViewModel.BackgroundSummaryText):
+                if (BackgroundSummaryText is not null) BackgroundSummaryText.Text = _viewModel.BackgroundSummaryText;
+                break;
+            case nameof(MainViewModel.PendingQueueSummaryText):
+                if (PendingQueueSummaryText is not null) PendingQueueSummaryText.Text = _viewModel.PendingQueueSummaryText;
+                break;
+            case nameof(MainViewModel.PolicySummaryText):
+                if (PolicySummaryText is not null) PolicySummaryText.Text = _viewModel.PolicySummaryText;
+                break;
+            case nameof(MainViewModel.PolicyAuditSummaryText):
+                if (PolicyAuditSummaryText is not null) PolicyAuditSummaryText.Text = _viewModel.PolicyAuditSummaryText;
+                break;
+            case nameof(MainViewModel.PolicyBatchSummary):
+                if (PolicyBatchSummary is not null) PolicyBatchSummary.Text = _viewModel.PolicyBatchSummary;
+                break;
+            case nameof(MainViewModel.PolicyRegistrySummary):
+                if (PolicyRegistrySummary is not null) PolicyRegistrySummary.Text = _viewModel.PolicyRegistrySummary;
+                break;
+            case nameof(MainViewModel.PolicyAgentSummary):
+                if (PolicyAgentSummary is not null) PolicyAgentSummary.Text = _viewModel.PolicyAgentSummary;
+                break;
+            case nameof(MainViewModel.PolicyForceSummary):
+                if (PolicyForceSummary is not null) PolicyForceSummary.Text = _viewModel.PolicyForceSummary;
+                break;
+            case nameof(MainViewModel.HealthInspectionSummary):
+                if (HealthInspectionSummaryText is not null) HealthInspectionSummaryText.Text = _viewModel.HealthInspectionSummary;
+                break;
+            case nameof(MainViewModel.HealthInspectionCompare):
+                if (HealthInspectionCompareText is not null) HealthInspectionCompareText.Text = _viewModel.HealthInspectionCompare;
+                break;
+            case nameof(MainViewModel.HealthInspectionBusy):
+                if (BtnHealth2Run is not null) BtnHealth2Run.IsEnabled = !_viewModel.HealthInspectionBusy;
+                if (BtnHealth2Cancel is not null) BtnHealth2Cancel.IsEnabled = _viewModel.HealthInspectionBusy;
+                break;
+            case nameof(MainViewModel.PolicyAllowBatch):
+            case nameof(MainViewModel.PolicyAllowRegistry):
+            case nameof(MainViewModel.PolicyAllowAgentSensitive):
+            case nameof(MainViewModel.PolicyAllowForceRemoval):
+                UpdatePolicyUi();
+                break;
+        }
+    }
+
+    private void UpdatePolicyUi()
+    {
+        if (ChkPolicyBatch is null || BtnBatch is null) return;
+        if (_initializing) return;
+        _initializing = true;
+        try
+        {
+            ChkPolicyBatch.IsChecked = _viewModel.PolicyAllowBatch;
+            ChkPolicyRegistry.IsChecked = _viewModel.PolicyAllowRegistry;
+            ChkPolicyAgent.IsChecked = _viewModel.PolicyAllowAgentSensitive;
+            ChkPolicyForce.IsChecked = _viewModel.PolicyAllowForceRemoval;
+        }
+        finally
+        {
+            _initializing = false;
+        }
+
+        BtnBatch.IsEnabled = _viewModel.PolicyAllowBatch;
+        BtnForcePlan.IsEnabled = _viewModel.PolicyAllowForceRemoval;
+        BtnForceExecute.IsEnabled = _viewModel.PolicyAllowForceRemoval;
+        BtnLoadSensitiveAgent.IsEnabled = _viewModel.PolicyAllowAgentSensitive;
+        if (BtnConfirmClean is not null)
+        {
+            BtnConfirmClean.IsEnabled = _viewModel.CanCleanupSelection;
+        }
+
+        if (PolicySummaryText is not null) PolicySummaryText.Text = _viewModel.PolicySummaryText;
+        if (PolicyAuditSummaryText is not null) PolicyAuditSummaryText.Text = _viewModel.PolicyAuditSummaryText;
+        if (PolicyBatchSummary is not null) PolicyBatchSummary.Text = _viewModel.PolicyBatchSummary;
+        if (PolicyRegistrySummary is not null) PolicyRegistrySummary.Text = _viewModel.PolicyRegistrySummary;
+        if (PolicyAgentSummary is not null) PolicyAgentSummary.Text = _viewModel.PolicyAgentSummary;
+        if (PolicyForceSummary is not null) PolicyForceSummary.Text = _viewModel.PolicyForceSummary;
     }
 
     private void ShowHome()
@@ -111,12 +225,44 @@ public partial class MainWindow : Window
     private void NavTools_Checked(object sender, RoutedEventArgs e)
     {
         ShowPage("Tools");
-        if (!_startupLoaded)
+        EnsureStartupLoaded();
+    }
+
+    private void EnsureStartupLoaded()
+    {
+        if (_startupLoaded) return;
+        _startupLoaded = true;
+        _viewModel.LoadStartupItems();
+        if (StartupDetail is not null) StartupDetail.Text = _viewModel.StatusText;
+    }
+
+    private void NavHistory_Checked(object sender, RoutedEventArgs e)
+    {
+        ShowPage("History");
+        _viewModel.LoadHistory();
+    }
+
+    private void NavBackground_Checked(object sender, RoutedEventArgs e)
+    {
+        ShowPage("Background");
+        EnsureStartupLoaded();
+        if (_backgroundLoaded) return;
+        _backgroundLoaded = true;
+        _viewModel.LoadBackground();
+    }
+
+    private void NavHealth_Checked(object sender, RoutedEventArgs e) => ShowPage("Health");
+
+    private void NavPolicy_Checked(object sender, RoutedEventArgs e)
+    {
+        ShowPage("Policy");
+        if (!_policyLoaded)
         {
-            _startupLoaded = true;
-            _viewModel.LoadStartupItems();
-            StartupDetail.Text = _viewModel.StatusText;
+            _policyLoaded = true;
+            _viewModel.LoadPolicyUi();
         }
+
+        UpdatePolicyUi();
     }
 
     private void NavSettings_Checked(object sender, RoutedEventArgs e) => ShowPage("Settings");
@@ -308,6 +454,12 @@ public partial class MainWindow : Window
     {
         var selected = _viewModel.ReviewItems.Where(r => r.IsSelected).ToList();
         if (selected.Count == 0) { _viewModel.StatusText = "未选中清理项"; return; }
+
+        if (!_viewModel.PolicyAllowRegistry && selected.Any(r => r.Item is { Kind: LeftoverKind.Registry or LeftoverKind.Com }))
+        {
+            MessageBox.Show("策略与保护中心已关闭「允许注册表 / COM 删除」。请取消勾选注册表与 COM 项，或先在策略中心开启。", "策略拦截", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
 
         var sensitive = selected.Where(r => r.IsSensitiveAgent).ToList();
         string? backupPath = null;
@@ -792,6 +944,10 @@ public partial class MainWindow : Window
         {
             ConfirmSummary.Text = "未选中清理项。可勾选「低风险」项，或先扫描。";
         }
+        else if (!_viewModel.PolicyAllowRegistry && selected.Any(r => r.Item is { Kind: LeftoverKind.Registry or LeftoverKind.Com }))
+        {
+            ConfirmSummary.Text = $"已选 {n} 项，但策略已关闭注册表/COM 删除；请取消勾选相关项或到策略中心开启。";
+        }
         else if (sensitive > 0)
         {
             ConfirmSummary.Text = $"将清理 {n} 项（含 {sensitive} 项凭据/模型，需备份并二次确认）· 全部进入隔离区";
@@ -803,6 +959,11 @@ public partial class MainWindow : Window
         else
         {
             ConfirmSummary.Text = $"将清理 {n} 项 · 全部进入隔离区，可随时恢复";
+        }
+
+        if (BtnConfirmClean is not null && !_initializing)
+        {
+            BtnConfirmClean.IsEnabled = _viewModel.CanCleanupSelection;
         }
     }
 
@@ -910,5 +1071,441 @@ public partial class MainWindow : Window
         }
         UpdateConfirmBar();
         _viewModel.StatusText = "已全选（系统保护项和凭据/模型层除外）";
+    }
+
+    // ---------- History & recovery center ----------
+
+    private void BtnHistoryRefresh_Click(object sender, RoutedEventArgs e) => _viewModel.LoadHistory();
+
+    private void HistoryTaskList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        _viewModel.SelectHistoryTask(HistoryTaskList.SelectedItem as HistoryTaskViewModel);
+    }
+
+    private void BtnHistoryRestoreTask_Click(object sender, RoutedEventArgs e)
+    {
+        if (HistoryTaskList.SelectedItem is not HistoryTaskViewModel task)
+        {
+            HistoryPreviewText.Text = "请先在左侧选择要恢复的历史任务。";
+            return;
+        }
+
+        if (task.Task.Source == "演示")
+        {
+            HistoryPreviewText.Text = "演示数据不会执行真实恢复。";
+            return;
+        }
+
+        _viewModel.RefreshHistoryPreview(task.Task.TaskId);
+        var message = $"恢复整个任务？\n\n任务：{task.Task.Title}\n目标：{task.Task.TargetName}\n预览：{_viewModel.HistoryPreviewText}\n\n目标位置已有同名文件时会跳过，不覆盖；确认继续？";
+        if (MessageBox.Show(message, "整任务恢复", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        var result = _viewModel.RestoreHistoryTask(task);
+        SelectHistoryTaskById(task.Task.TaskId);
+        ShowRecoveryResult(result);
+    }
+
+    private void BtnHistoryRestoreItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (HistoryTaskList.SelectedItem is not HistoryTaskViewModel task)
+        {
+            HistoryPreviewText.Text = "请先选择左侧的历史任务。";
+            return;
+        }
+
+        if (HistoryItemList.SelectedItem is not HistoryItemViewModel item)
+        {
+            HistoryPreviewText.Text = "请在中间列表选择要恢复的条目。";
+            return;
+        }
+
+        if (task.Task.Source == "演示")
+        {
+            HistoryPreviewText.Text = "演示数据不会执行真实恢复。";
+            return;
+        }
+
+        var message = $"恢复该条目？\n\n条目：{item.Item.ActionLabel}\n目标：{item.Item.Target}\n备注：{item.Item.BlockedReason ?? "无"}\n\n确认恢复？";
+        if (MessageBox.Show(message, "单条恢复", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        var result = _viewModel.RestoreHistoryItem(task, item);
+        SelectHistoryTaskById(task.Task.TaskId);
+        ShowRecoveryResult(result);
+    }
+
+    private void SelectHistoryTaskById(string taskId)
+    {
+        var match = _viewModel.HistoryTasks.FirstOrDefault(t => t.Task.TaskId.Equals(taskId, StringComparison.OrdinalIgnoreCase));
+        HistoryTaskList.SelectedItem = match ?? _viewModel.HistoryTasks.FirstOrDefault();
+    }
+
+    private static void ShowRecoveryResult(RecoveryExecutionResult result)
+    {
+        var lines = result.Items.Count == 0
+            ? result.Message
+            : result.Message + "\n\n" + string.Join("\n", result.Items.Take(12).Select(i => $"{i.ActionLabel} · {i.Target}：{i.Outcome}。{i.Message}"));
+        if (result.Items.Count > 12) lines += $"\n… 其余 {result.Items.Count - 12} 项已记录在恢复状态中。";
+        MessageBox.Show(lines, result.Partial ? "部分恢复" : result.Success ? "恢复完成" : "恢复结果",
+            MessageBoxButton.OK, result.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    // ---------- Background governance ----------
+
+    private void BtnReloadBackground_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.LoadStartupItems();
+        StartupDetail.Text = _viewModel.StatusText;
+        _startupLoaded = true;
+        _viewModel.LoadBackground();
+        MessageBox.Show(_viewModel.BackgroundSummaryText, "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void BtnDisableGovernanceService_Click(object sender, RoutedEventArgs e)
+    {
+        if (GovernanceServiceList.SelectedItem is not ServiceGovernanceItem item)
+        {
+            MessageBox.Show("请先选择要禁用的服务。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (item.Protected)
+        {
+            MessageBox.Show("系统保护服务不可禁用。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (MessageBox.Show($"禁用服务并停止运行？\n\n{item.DisplayText}\n\n原启动类型和运行状态会保存，可在右侧「已禁用服务」恢复；操作记入恢复中心。", "禁用服务", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        MessageBox.Show(_viewModel.DisableGovernanceService(item), "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void BtnRestoreGovernanceService_Click(object sender, RoutedEventArgs e)
+    {
+        if (DisabledServiceList.SelectedItem is not DisabledServiceRecord record)
+        {
+            MessageBox.Show("请先选择要恢复的服务。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show($"恢复服务启动类型？\n\n{record.DisplayText}", "恢复服务", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        MessageBox.Show(_viewModel.RestoreGovernanceService(record), "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void BtnDisableGovernanceTask_Click(object sender, RoutedEventArgs e)
+    {
+        if (GovernanceTaskList.SelectedItem is not ScheduledTaskGovernanceItem item)
+        {
+            MessageBox.Show("请先选择要禁用的计划任务。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (item.Protected)
+        {
+            MessageBox.Show("Microsoft 路径下的系统计划任务受保护，不可禁用。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (MessageBox.Show($"禁用计划任务？\n\n{item.DisplayText}\n\n禁用前会先导出 XML 备份，可在右侧「已禁用任务」恢复。", "禁用计划任务", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        MessageBox.Show(_viewModel.DisableGovernanceTask(item), "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void BtnRestoreGovernanceTask_Click(object sender, RoutedEventArgs e)
+    {
+        if (DisabledTaskList.SelectedItem is not DisabledTaskRecord record)
+        {
+            MessageBox.Show("请先选择要恢复的计划任务。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show($"用备份 XML 恢复计划任务？\n\n{record.DisplayText}", "恢复计划任务", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        MessageBox.Show(_viewModel.RestoreGovernanceTask(record), "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void BtnDisableGovernanceExtension_Click(object sender, RoutedEventArgs e)
+    {
+        if (GovernanceExtensionList.SelectedItem is not ExtensionGovernanceItem item)
+        {
+            MessageBox.Show("请先选择要禁用的浏览器扩展。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!item.Enabled)
+        {
+            MessageBox.Show("该扩展已处于禁用状态。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show($"禁用浏览器扩展？\n\n{item.DisplayText}\n\n仅重命名扩展目录并保留原文件，可随时重新启用。", "禁用扩展", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        MessageBox.Show(_viewModel.DisableGovernanceExtension(item), "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void BtnEnableGovernanceExtension_Click(object sender, RoutedEventArgs e)
+    {
+        if (GovernanceExtensionList.SelectedItem is not ExtensionGovernanceItem item)
+        {
+            MessageBox.Show("请先选择要重新启用的浏览器扩展。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        MessageBox.Show(_viewModel.EnableGovernanceExtension(item), "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void BtnRemoveGovernanceExtension_Click(object sender, RoutedEventArgs e)
+    {
+        if (GovernanceExtensionList.SelectedItem is not ExtensionGovernanceItem item)
+        {
+            MessageBox.Show("请先选择要移入隔离区的浏览器扩展。", "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (MessageBox.Show($"把扩展目录移入隔离区？\n\n{item.DisplayText}\n\n之后可在隔离区恢复；确认继续？", "移除扩展", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        MessageBox.Show(_viewModel.RemoveGovernanceExtension(item), "后台治理", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void BtnReloadPending_Click(object sender, RoutedEventArgs e)
+    {
+        _viewModel.LoadPendingDeletes();
+        PendingQueueSummaryText.Text = _viewModel.PendingQueueSummaryText;
+    }
+
+    private void BtnCancelPending_Click(object sender, RoutedEventArgs e)
+    {
+        if (PendingDeleteList.SelectedItem is not PendingQueueEntry entry)
+        {
+            PendingQueueSummaryText.Text = "请先选择一条待重启删除记录。";
+            return;
+        }
+
+        if (!entry.IsCleanSlateOwned)
+        {
+            PendingQueueSummaryText.Text = "该条目由其他软件写入，CleanSlate 不会修改它。";
+            return;
+        }
+
+        if (MessageBox.Show($"取消这条重启后删除？\n\n{entry.SourcePath}\n\n只会移除 CleanSlate 自己写入的这一对条目，其他软件条目保持不变。", "取消待重启删除", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        PendingQueueSummaryText.Text = _viewModel.CancelPendingDelete(entry);
+    }
+
+    // ---------- Health inspection 2.0 ----------
+
+    private async void BtnHealth2Run_Click(object sender, RoutedEventArgs e)
+    {
+        HealthFindingList.ItemsSource = _viewModel.HealthFindings;
+        await _viewModel.RunHealthInspection2Async();
+        HealthInspectionSummaryText.Text = _viewModel.HealthInspectionSummary;
+        HealthInspectionCompareText.Text = _viewModel.HealthInspectionCompare;
+        if (!_viewModel.HealthInspectionBusy && _viewModel.HealthFindings.Count > 0)
+        {
+            var suggest = _viewModel.HealthFindings.Count(f => f.Grade == HealthGrade.Suggest);
+            _viewModel.StatusText = $"体检完成：{_viewModel.HealthFindings.Count} 项发现，其中建议处理 {suggest} 项";
+        }
+    }
+
+    private void BtnHealth2Cancel_Click(object sender, RoutedEventArgs e) => _viewModel.CancelHealthInspection();
+
+    private async void BtnHealth2Go_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.ReviewItems.Count == 0)
+        {
+            BtnHealth2Go.IsEnabled = false;
+            try
+            {
+                await _viewModel.RunHealthCheckAsync();
+                UpdateHealthLabels();
+            }
+            finally
+            {
+                BtnHealth2Go.IsEnabled = true;
+            }
+        }
+
+        if (_viewModel.ReviewItems.Count == 0)
+        {
+            MessageBox.Show("没有可跳到审阅的推荐清理项。可先在深度清理页面扫描孤儿残留或软件痕迹。", "软件体检", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        foreach (var item in _viewModel.ReviewItems)
+        {
+            item.IsSelected = item.DefaultSelected && !item.IsSensitiveAgent;
+        }
+
+        ShowDeep();
+        ResetPipeline();
+        _viewModel.StatusText = "已根据体检结果载入推荐清理项；敏感层保持未选。";
+    }
+
+    // ---------- Policy & protection ----------
+
+    private void PolicyToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializing || sender is not CheckBox box) return;
+        var value = box.IsChecked == true;
+        if (ReferenceEquals(box, ChkPolicyBatch)) _viewModel.PolicyAllowBatch = value;
+        else if (ReferenceEquals(box, ChkPolicyRegistry)) _viewModel.PolicyAllowRegistry = value;
+        else if (ReferenceEquals(box, ChkPolicyAgent)) _viewModel.PolicyAllowAgentSensitive = value;
+        else if (ReferenceEquals(box, ChkPolicyForce)) _viewModel.PolicyAllowForceRemoval = value;
+        _policyLoaded = true;
+        UpdatePolicyUi();
+        PolicyDetail.Text = "策略已保存并立即生效；变更已写入本地审计日志。";
+    }
+
+    private void BtnAddProtectDir_Click(object sender, RoutedEventArgs e)
+    {
+        var message = _viewModel.AddProtectedDirectory(ProtectDirBox.Text);
+        PolicyDetail.Text = message;
+        if (message.StartsWith("已新增", StringComparison.Ordinal)) ProtectDirBox.Text = string.Empty;
+        ProtectedDirList.Items.Refresh();
+    }
+
+    private void BtnRemoveProtectDir_Click(object sender, RoutedEventArgs e)
+    {
+        if (ProtectedDirList.SelectedItem is not string dir)
+        {
+            PolicyDetail.Text = "请先在列表选择要移除的保护目录。";
+            return;
+        }
+
+        if (MessageBox.Show($"从保护列表移除该目录？\n\n{dir}\n\n移除后清理流程不再把它视为自定义保护目录，但仍受内置规则保护。", "移除保护目录", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        PolicyDetail.Text = _viewModel.RemoveProtectedDirectory(dir);
+        ProtectedDirList.Items.Refresh();
+    }
+
+    private void BtnImportPolicy_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择 CleanSlate 策略 JSON",
+            Filter = "策略文件 (*.json)|*.json|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        if (MessageBox.Show("导入策略会替换当前保护开关与保护目录，并写入审计日志。隔离区与恢复历史不受影响。确认导入？", "导入策略", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        PolicyDetail.Text = _viewModel.ImportPolicyFile(dialog.FileName);
+        ProtectedDirList.Items.Refresh();
+        UpdatePolicyUi();
+    }
+
+    private void BtnExportPolicy_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出当前策略",
+            Filter = "策略文件 (*.json)|*.json",
+            FileName = "cleanslate-policy.json",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        PolicyDetail.Text = _viewModel.ExportPolicyFile(dialog.FileName);
+    }
+
+    private void BtnResetPolicy_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show("恢复默认保护开关与保护目录？\n\n不会删除隔离区、恢复历史或已搬迁软件。", "恢复默认策略", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        PolicyDetail.Text = _viewModel.ResetPolicyToDefault();
+        ProtectedDirList.Items.Refresh();
+        UpdatePolicyUi();
+    }
+
+    // ---------- Uninstall rule packs ----------
+
+    private void BtnImportUninstallRulePack_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择卸载规则包 JSON",
+            Filter = "卸载规则包 (*.json)|*.json|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var preview = _viewModel.PreviewUninstallRulePack(dialog.FileName);
+        if (!preview.Ok)
+        {
+            UninstallRuleDetail.Text = "规则包校验失败：" + preview.Error;
+            MessageBox.Show(UninstallRuleDetail.Text, "卸载规则包", MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        var riskText = preview.RiskWarnings.Count == 0 ? "风险提示：无" : "风险提示：\n" + string.Join("\n", preview.RiskWarnings.Take(10));
+        var message = $"规则包版本：{preview.Version}\nSHA-256：{preview.Sha256}\n新增 {preview.NewRules.Count} 条 · 修改 {preview.ModifiedRules.Count} 条 · 与内置冲突 {preview.ConflictRules.Count} 条\n\n{riskText}\n\n导入会先备份旧用户规则，再原子替换当前用户规则层。确认导入？";
+        if (MessageBox.Show(message, "规则包预览", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        var result = _viewModel.ApplyUninstallRulePack(dialog.FileName);
+        UninstallRuleDetail.Text = result.Message + (string.IsNullOrWhiteSpace(result.BackupPath) ? string.Empty : " 备份：" + result.BackupPath);
+        RulePackSummaryText.Text = _viewModel.RulePackSummaryText;
+        MessageBox.Show(UninstallRuleDetail.Text, "卸载规则包", MessageBoxButton.OK, result.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    private void BtnExportUninstallRulePack_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出合并后的生效规则",
+            Filter = "卸载规则包 (*.json)|*.json",
+            FileName = "cleanslate-uninstall-rules.json",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        var result = _viewModel.ExportUninstallRulePack(dialog.FileName);
+        UninstallRuleDetail.Text = result.Message + (string.IsNullOrWhiteSpace(result.Sha256) ? string.Empty : " SHA-256：" + result.Sha256);
+        if (result.Ok) MessageBox.Show(UninstallRuleDetail.Text, "导出规则包", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    // ---------- Signed self-update ----------
+
+    private async void BtnDownloadUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show("从 GitHub Release 下载更新清单与安装包，校验 RSA 签名和 SHA-256 后仅暂存，不会自动安装。确认继续？", "下载更新", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        BtnDownloadUpdate.IsEnabled = false;
+        try
+        {
+            UpdateDetail.Text = "正在下载并校验更新…";
+            var result = await _viewModel.DownloadAndStageUpdateAsync();
+            UpdateDetail.Text = result.Message;
+            MessageBox.Show(result.Message, "下载更新", MessageBoxButton.OK, result.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        finally
+        {
+            BtnDownloadUpdate.IsEnabled = true;
+        }
+    }
+
+    private void BtnApplyUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        var pending = _viewModel.PendingUpdate;
+        if (pending is null)
+        {
+            UpdateDetail.Text = "没有已暂存的更新。请先下载并校验更新。";
+            return;
+        }
+
+        var target = _viewModel.DefaultAppRoot;
+        var confirm = $"安装暂存的 CleanSlate {pending.Version}？\n\n目标目录：{target}\n程序子目录：{(pending.HasAppSubfolder ? "App" : "根目录")}\n\n安装前会把现有程序复制到备份目录；替换失败会自动回滚。用户数据、隔离区和历史不会受影响。安装完成后请手动重启应用。\n\n确认安装？";
+        if (MessageBox.Show(confirm, "安装暂存更新", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        var result = _viewModel.ApplyStagedUpdate();
+        UpdateDetail.Text = result.Message + (string.IsNullOrWhiteSpace(result.BackupPath) ? string.Empty : " 备份：" + result.BackupPath);
+        MessageBox.Show(UpdateDetail.Text, result.RolledBack ? "已自动回滚" : "安装结果", MessageBoxButton.OK, result.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    private void BtnRollbackUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show("用上次安装前的备份恢复程序目录？\n\n用户数据与隔离区不受影响。建议在关闭应用后执行；确认继续？", "回滚上次安装", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        var result = _viewModel.RollbackLastUpdate();
+        UpdateDetail.Text = result.Message;
+        MessageBox.Show(result.Message, "回滚结果", MessageBoxButton.OK, result.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+    }
+
+    private void BtnOpenStaging_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var root = _viewModel.Workflow.SelfUpdate.StagingRoot;
+            Directory.CreateDirectory(root);
+            Process.Start(new ProcessStartInfo(root) { UseShellExecute = true });
+            UpdateDetail.Text = "已打开更新暂存目录：" + root;
+        }
+        catch (Exception ex)
+        {
+            UpdateDetail.Text = "无法打开暂存目录：" + ex.Message;
+        }
     }
 }

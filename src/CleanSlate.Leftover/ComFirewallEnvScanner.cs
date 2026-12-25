@@ -312,6 +312,8 @@ public sealed class ServiceCleanup
         "SecurityHealthService", "BrokerInfrastructure", "CoreMessagingRegistrar",
     };
 
+    public bool IsProtected(string serviceName) => IsProtectedService(serviceName);
+
     public ServiceActionResult Stop(string serviceName)
     {
         if (!IsValidServiceName(serviceName))

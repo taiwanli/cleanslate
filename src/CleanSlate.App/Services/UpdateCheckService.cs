@@ -87,6 +87,25 @@ public static class ReleaseInfoParser
                 : null;
             var draft = root.TryGetProperty("draft", out var draftEl) && draftEl.ValueKind == JsonValueKind.True;
             var prerelease = root.TryGetProperty("prerelease", out var preEl) && preEl.ValueKind == JsonValueKind.True;
+            var assets = new List<ReleaseAsset>();
+            if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var assetEl in assetsEl.EnumerateArray())
+                {
+                    if (assetEl.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    var name = assetEl.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
+                    var downloadUrl = assetEl.TryGetProperty("browser_download_url", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
+                    var size = assetEl.TryGetProperty("size", out var sEl) && sEl.ValueKind == JsonValueKind.Number && sEl.TryGetInt64(out var bytes) ? bytes : 0;
+                    if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(downloadUrl))
+                    {
+                        assets.Add(new ReleaseAsset(name, downloadUrl, size));
+                    }
+                }
+            }
 
             if (string.IsNullOrWhiteSpace(tag)
                 || !Version.TryParse(tag.Trim().TrimStart('v', 'V').Split('-', '+')[0], out var latest)
@@ -97,15 +116,15 @@ public static class ReleaseInfoParser
 
             if (draft || prerelease)
             {
-                return new ReleaseCheckResult(false, currentVersion, latest.ToString(), releaseUrl, "最新 Release 为预发布版本，暂不提示更新。", null);
+                return new ReleaseCheckResult(false, currentVersion, latest.ToString(), releaseUrl, "最新 Release 为预发布版本，暂不提示更新。", null) { Assets = assets };
             }
 
             if (latest > current)
             {
-                return new ReleaseCheckResult(true, currentVersion, latest.ToString(), releaseUrl, $"发现新版本 {latest}，当前版本 {currentVersion}。", null);
+                return new ReleaseCheckResult(true, currentVersion, latest.ToString(), releaseUrl, $"发现新版本 {latest}，当前版本 {currentVersion}。", null) { Assets = assets };
             }
 
-            return new ReleaseCheckResult(false, currentVersion, latest.ToString(), releaseUrl, $"当前已是最新版本 {currentVersion}。", null);
+            return new ReleaseCheckResult(false, currentVersion, latest.ToString(), releaseUrl, $"当前已是最新版本 {currentVersion}。", null) { Assets = assets };
         }
         catch (Exception ex)
         {
@@ -113,6 +132,8 @@ public static class ReleaseInfoParser
         }
     }
 }
+
+public sealed record ReleaseAsset(string Name, string DownloadUrl, long Size);
 
 public sealed record ReleaseCheckResult(
     bool HasUpdate,
@@ -122,6 +143,8 @@ public sealed record ReleaseCheckResult(
     string Summary,
     string? Error)
 {
+    public IReadOnlyList<ReleaseAsset> Assets { get; init; } = [];
+
     public bool Success => Error is null;
 
     public static ReleaseCheckResult Fail(string currentVersion, string error) =>

@@ -116,6 +116,19 @@ public sealed class DisabledStartupItemViewModel
     public string DisabledTimeText => Item.UtcDisabled.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 }
 
+public sealed class HistoryTaskViewModel
+{
+    public required RecoveryTaskView Task { get; init; }
+    public string DisplayText => $"[{Task.Status}] {Task.Title} · {Task.TargetName} · {Task.Utc.ToLocalTime():MM-dd HH:mm}";
+    public string SummaryText => Task.Summary + " · 来源：" + Task.Source;
+}
+
+public sealed class HistoryItemViewModel
+{
+    public required RecoveryTaskItemView Item { get; init; }
+    public string DisplayText => $"[{Item.Status}] {Item.ActionLabel} · {Item.Target}" + (string.IsNullOrWhiteSpace(Item.BlockedReason) ? string.Empty : " · " + Item.BlockedReason);
+}
+
 public sealed record UninstallExecutionOutcome(
     bool Success,
     string Message,
@@ -149,6 +162,21 @@ public sealed class MainViewModel : ObservableObject
     private int _quarantineRetentionDays;
     private string _updateSummary = "尚未检查更新";
     private string? _updateUrl;
+    private ReleaseCheckResult? _lastRelease;
+    private bool _healthInspectionBusy;
+    private string _healthInspectionSummary = "尚未巡检";
+    private string _healthInspectionCompare = "完成一次巡检后保存本地快照，下次巡检自动对比。";
+    private string _historySummaryText = "暂无历史任务";
+    private string _historyPreviewText = "选择一个任务查看恢复预览。";
+    private string _backgroundSummaryText = "尚未加载后台治理项";
+    private string _pendingQueueSummaryText = "尚未加载待重启删除队列";
+    private string _policySummaryText = "当前使用默认策略";
+    private string _policyAuditSummaryText = "暂无拦截或策略变更记录";
+    private string _policyBatchSummary = "拦截对象：批量卸载入口";
+    private string _policyRegistrySummary = "拦截对象：注册表与 COM 删除";
+    private string _policyAgentSummary = "拦截对象：Agent L4/L5 敏感层";
+    private string _policyForceSummary = "拦截对象：强制卸载";
+    private CancellationTokenSource? _healthInspectionCts;
 
     public ObservableCollection<SoftwareItemViewModel> Software { get; } = new();
     public ObservableCollection<ReviewItemViewModel> ReviewItems { get; } = new();
@@ -156,6 +184,20 @@ public sealed class MainViewModel : ObservableObject
     public ObservableCollection<QuarantineItemViewModel> QuarantineItems { get; } = new();
     public ObservableCollection<StartupItemViewModel> StartupItems { get; } = new();
     public ObservableCollection<DisabledStartupItemViewModel> DisabledStartupItems { get; } = new();
+    public ObservableCollection<HistoryTaskViewModel> HistoryTasks { get; } = new();
+    public ObservableCollection<HistoryItemViewModel> HistoryItems { get; } = new();
+    public ObservableCollection<RecoveryPreviewLine> HistoryPreviewLines { get; } = new();
+    public ObservableCollection<ServiceGovernanceItem> GovernanceServices { get; } = new();
+    public ObservableCollection<DisabledServiceRecord> DisabledServices { get; } = new();
+    public ObservableCollection<ScheduledTaskGovernanceItem> GovernanceTasks { get; } = new();
+    public ObservableCollection<DisabledTaskRecord> DisabledTasks { get; } = new();
+    public ObservableCollection<ExtensionGovernanceItem> GovernanceExtensions { get; } = new();
+    public ObservableCollection<PendingQueueEntry> PendingDeletes { get; } = new();
+    public ObservableCollection<string> ProtectedDirectories { get; } = new();
+    public ObservableCollection<PolicyAuditEntry> PolicyAuditEntries { get; } = new();
+    public ObservableCollection<HealthFinding> HealthFindings { get; } = new();
+
+    public CleanupWorkflowService Workflow => _workflow;
 
     public event EventHandler? SoftwareScanStateChanged;
     public event EventHandler? HealthUpdated;
@@ -205,6 +247,70 @@ public sealed class MainViewModel : ObservableObject
         get => _useDemoData;
         set { if (Set(ref _useDemoData, value)) LoadSoftwareData(); }
     }
+
+    public string HistorySummaryText { get => _historySummaryText; private set => Set(ref _historySummaryText, value); }
+    public string HistoryPreviewText { get => _historyPreviewText; private set => Set(ref _historyPreviewText, value); }
+    public string BackgroundSummaryText { get => _backgroundSummaryText; private set => Set(ref _backgroundSummaryText, value); }
+    public string PendingQueueSummaryText { get => _pendingQueueSummaryText; private set => Set(ref _pendingQueueSummaryText, value); }
+    public string PolicySummaryText { get => _policySummaryText; private set => Set(ref _policySummaryText, value); }
+    public string PolicyAuditSummaryText { get => _policyAuditSummaryText; private set => Set(ref _policyAuditSummaryText, value); }
+    public string PolicyBatchSummary { get => _policyBatchSummary; private set => Set(ref _policyBatchSummary, value); }
+    public string PolicyRegistrySummary { get => _policyRegistrySummary; private set => Set(ref _policyRegistrySummary, value); }
+    public string PolicyAgentSummary { get => _policyAgentSummary; private set => Set(ref _policyAgentSummary, value); }
+    public string PolicyForceSummary { get => _policyForceSummary; private set => Set(ref _policyForceSummary, value); }
+    public string HealthInspectionSummary { get => _healthInspectionSummary; private set => Set(ref _healthInspectionSummary, value); }
+    public string HealthInspectionCompare { get => _healthInspectionCompare; private set => Set(ref _healthInspectionCompare, value); }
+    public bool HealthInspectionBusy { get => _healthInspectionBusy; private set => Set(ref _healthInspectionBusy, value); }
+
+    public bool PolicyAllowBatch
+    {
+        get => _workflow.Policy.Document.AllowBatchUninstall;
+        set
+        {
+            if (PolicyAllowBatch == value) return;
+            _workflow.UpdatePolicy(d => d with { AllowBatchUninstall = value }, "批量卸载开关", value ? "开启" : "关闭");
+            RefreshPolicyUi();
+        }
+    }
+
+    public bool PolicyAllowRegistry
+    {
+        get => _workflow.Policy.Document.AllowRegistryDelete;
+        set
+        {
+            if (PolicyAllowRegistry == value) return;
+            _workflow.UpdatePolicy(d => d with { AllowRegistryDelete = value }, "注册表删除开关", value ? "开启" : "关闭");
+            RefreshPolicyUi();
+        }
+    }
+
+    public bool PolicyAllowAgentSensitive
+    {
+        get => _workflow.Policy.Document.AllowAgentSensitive;
+        set
+        {
+            if (PolicyAllowAgentSensitive == value) return;
+            _workflow.UpdatePolicy(d => d with { AllowAgentSensitive = value }, "Agent 敏感层开关", value ? "开启" : "关闭");
+            RefreshPolicyUi();
+        }
+    }
+
+    public bool PolicyAllowForceRemoval
+    {
+        get => _workflow.Policy.Document.AllowForceRemoval;
+        set
+        {
+            if (PolicyAllowForceRemoval == value) return;
+            _workflow.UpdatePolicy(d => d with { AllowForceRemoval = value }, "强制卸载开关", value ? "开启" : "关闭");
+            RefreshPolicyUi();
+        }
+    }
+
+    public bool CanBatchUninstall => PolicyAllowBatch;
+    public bool CanForceRemoval => PolicyAllowForceRemoval;
+
+    public bool CanCleanupSelection =>
+        PolicyAllowRegistry || !ReviewItems.Any(r => r.IsSelected && (r.Item?.Kind == LeftoverKind.Registry || r.Item?.Kind == LeftoverKind.Com));
 
     public IEnumerable<SoftwareItemViewModel> FilteredSoftware =>
         string.IsNullOrWhiteSpace(SearchText)
@@ -1352,11 +1458,21 @@ public sealed class MainViewModel : ObservableObject
         }
 
         var result = await _updateChecker.CheckAsync(_settings.Current.UpdateFeedUrl).ConfigureAwait(true);
-        UpdateSummary = result.Summary;
+        _lastRelease = result.HasUpdate ? result : null;
+        var summary = result.Summary;
+        if (result.HasUpdate)
+        {
+            var hasManifest = result.Assets.Any(a => a.Name.Equals(SelfUpdateService.ManifestAssetName, StringComparison.OrdinalIgnoreCase));
+            summary += hasManifest
+                ? " 已发现签名更新清单，可使用应用内下载与暂存。"
+                : " 该 Release 未附 update-manifest.json，只能手动下载。";
+        }
+
+        UpdateSummary = summary;
         UpdateUrl = result.HasUpdate ? result.ReleaseUrl : null;
         if (!silent || result.HasUpdate)
         {
-            StatusText = result.Summary;
+            StatusText = summary;
         }
 
         return result;
@@ -1386,6 +1502,558 @@ public sealed class MainViewModel : ObservableObject
             return StatusText;
         }
     }
+
+    // ---------- History & recovery center ----------
+
+    public void LoadHistory(string? selectTaskId = null)
+    {
+        var previous = selectTaskId;
+        HistoryTasks.Clear();
+        if (_useDemoData)
+        {
+            var demoTask = new RecoveryTaskView(
+                "demo-history",
+                "示例清理任务",
+                "Demo",
+                "示例软件",
+                DateTime.Now,
+                "演示",
+                "不可恢复",
+                "演示数据，不执行真实恢复",
+                false,
+                [new RecoveryTaskItemView("demo-item", "demo-history", RecoveryItemKind.History, "示例记录", @"C:\Demo\cache", null, "Quarantined", "记录", false, "演示模式", 0, RiskLevel.Low)]);
+            HistoryTasks.Add(new HistoryTaskViewModel { Task = demoTask });
+            HistorySummaryText = "演示模式：1 个示例任务";
+            SelectHistoryTask(HistoryTasks[0]);
+            return;
+        }
+
+        try
+        {
+            foreach (var task in _workflow.Recovery.ListTasks())
+            {
+                HistoryTasks.Add(new HistoryTaskViewModel { Task = task });
+            }
+
+            HistorySummaryText = HistoryTasks.Count == 0
+                ? "暂无历史任务。清理、卸载、启动项禁用、后台治理与软件搬迁会出现在这里。"
+                : $"共 {HistoryTasks.Count} 个任务 · 可恢复 {HistoryTasks.Count(t => t.Task.HasRestorable)} 个";
+        }
+        catch (Exception ex)
+        {
+            HistorySummaryText = "读取历史失败：" + ex.Message;
+        }
+
+        var chosen = !string.IsNullOrWhiteSpace(previous)
+            ? HistoryTasks.FirstOrDefault(t => t.Task.TaskId.Equals(previous, StringComparison.OrdinalIgnoreCase))
+            : null;
+        SelectHistoryTask(chosen ?? HistoryTasks.FirstOrDefault());
+    }
+
+    public void SelectHistoryTask(HistoryTaskViewModel? task)
+    {
+        HistoryItems.Clear();
+        if (task is not null)
+        {
+            foreach (var item in task.Task.Items)
+            {
+                HistoryItems.Add(new HistoryItemViewModel { Item = item });
+            }
+        }
+
+        RefreshHistoryPreview(task?.Task.TaskId);
+    }
+
+    public void RefreshHistoryPreview(string? taskId = null)
+    {
+        HistoryPreviewLines.Clear();
+        var vm = taskId is null
+            ? HistoryTasks.FirstOrDefault()
+            : HistoryTasks.FirstOrDefault(t => t.Task.TaskId.Equals(taskId, StringComparison.OrdinalIgnoreCase));
+        if (vm is null)
+        {
+            HistoryPreviewText = "选择一个任务查看恢复预览。";
+            return;
+        }
+
+        if (vm.Task.Source == "演示")
+        {
+            HistoryPreviewText = "演示数据：不会执行真实恢复。";
+            return;
+        }
+
+        try
+        {
+            var preview = _workflow.Recovery.GetPreview(vm.Task.TaskId);
+            foreach (var line in preview.Lines)
+            {
+                HistoryPreviewLines.Add(line);
+            }
+
+            HistoryPreviewText = preview.Summary;
+        }
+        catch (Exception ex)
+        {
+            HistoryPreviewText = "预览失败：" + ex.Message;
+        }
+    }
+
+    public RecoveryExecutionResult RestoreHistoryTask(HistoryTaskViewModel task)
+    {
+        var result = _workflow.Recovery.RestoreTask(task.Task.TaskId);
+        LoadHistory(task.Task.TaskId);
+        StatusText = result.Message;
+        return result;
+    }
+
+    public RecoveryExecutionResult RestoreHistoryItem(HistoryTaskViewModel task, HistoryItemViewModel item)
+    {
+        var result = _workflow.Recovery.RestoreItem(task.Task.TaskId, item.Item.ItemId);
+        LoadHistory(task.Task.TaskId);
+        StatusText = result.Message;
+        return result;
+    }
+
+    // ---------- Background governance & pending reboot queue ----------
+
+    public void LoadBackground()
+    {
+        if (_useDemoData)
+        {
+            GovernanceServices.Clear();
+            DisabledServices.Clear();
+            GovernanceTasks.Clear();
+            DisabledTasks.Clear();
+            GovernanceExtensions.Clear();
+            GovernanceServices.Add(new ServiceGovernanceItem("DemoSvc", "示例后台服务", 2, "LocalSystem", true, true));
+            GovernanceTasks.Add(new ScheduledTaskGovernanceItem("Demo Task", @"\Microsoft\Windows\Demo\Task", true, true));
+            GovernanceExtensions.Add(new ExtensionGovernanceItem("Chrome", "Default", "示例扩展", "1.0", "demo-extension", @"C:\Demo\Extensions\demo", true));
+            BackgroundSummaryText = "演示模式：显示受保护的示例项，不修改系统。";
+            LoadPendingDeletes();
+            return;
+        }
+
+        var errors = new List<string>();
+        GovernanceServices.Clear();
+        DisabledServices.Clear();
+        GovernanceTasks.Clear();
+        DisabledTasks.Clear();
+        GovernanceExtensions.Clear();
+
+        try
+        {
+            foreach (var item in _workflow.ListGovernanceServices()) GovernanceServices.Add(item);
+            foreach (var item in _workflow.ListDisabledServices()) DisabledServices.Add(item);
+        }
+        catch (Exception ex) { errors.Add("服务：" + ex.Message); }
+
+        try
+        {
+            foreach (var item in _workflow.ListGovernanceTasks()) GovernanceTasks.Add(item);
+            foreach (var item in _workflow.ListDisabledGovernanceTasks()) DisabledTasks.Add(item);
+        }
+        catch (Exception ex) { errors.Add("计划任务：" + ex.Message); }
+
+        try
+        {
+            foreach (var item in _workflow.ListGovernanceExtensions()) GovernanceExtensions.Add(item);
+        }
+        catch (Exception ex) { errors.Add("浏览器扩展：" + ex.Message); }
+
+        BackgroundSummaryText = $"服务 {GovernanceServices.Count} 个（已禁用 {DisabledServices.Count}）· 计划任务 {GovernanceTasks.Count} 个（已禁用 {DisabledTasks.Count}）· 浏览器扩展 {GovernanceExtensions.Count} 个"
+            + (errors.Count > 0 ? " · 部分读取失败：" + string.Join("；", errors) : string.Empty);
+        StatusText = BackgroundSummaryText;
+        LoadPendingDeletes();
+    }
+
+    public string DisableGovernanceService(ServiceGovernanceItem item)
+    {
+        var result = _workflow.DisableGovernanceService(item.Name);
+        LoadBackground();
+        StatusText = result.Message;
+        return result.Message;
+    }
+
+    public string RestoreGovernanceService(DisabledServiceRecord record)
+    {
+        var result = _workflow.RestoreGovernanceService(record.Id);
+        LoadBackground();
+        StatusText = result.Message;
+        return result.Message;
+    }
+
+    public string DisableGovernanceTask(ScheduledTaskGovernanceItem item)
+    {
+        var result = _workflow.DisableGovernanceTask(item.Path);
+        LoadBackground();
+        StatusText = result.Message;
+        return result.Message;
+    }
+
+    public string RestoreGovernanceTask(DisabledTaskRecord record)
+    {
+        var result = _workflow.RestoreGovernanceTask(record.Id);
+        LoadBackground();
+        StatusText = result.Message;
+        return result.Message;
+    }
+
+    public string DisableGovernanceExtension(ExtensionGovernanceItem item)
+    {
+        var result = _workflow.DisableExtension(item);
+        LoadBackground();
+        StatusText = result.Message ?? (result.Ok ? "扩展已禁用" : "禁用扩展失败");
+        return StatusText;
+    }
+
+    public string EnableGovernanceExtension(ExtensionGovernanceItem item)
+    {
+        var result = _workflow.EnableExtension(item);
+        LoadBackground();
+        StatusText = result.Message ?? (result.Ok ? "扩展已启用" : "启用扩展失败");
+        return StatusText;
+    }
+
+    public string RemoveGovernanceExtension(ExtensionGovernanceItem item)
+    {
+        var result = _workflow.RemoveExtension(item);
+        LoadBackground();
+        StatusText = result.Message ?? (result.Ok ? "扩展已移入隔离区" : "移除扩展失败");
+        return StatusText;
+    }
+
+    public void LoadPendingDeletes()
+    {
+        PendingDeletes.Clear();
+        if (_useDemoData)
+        {
+            PendingQueueSummaryText = "演示模式：未读取真实待重启删除队列。";
+            return;
+        }
+
+        try
+        {
+            var snapshot = _workflow.ListPendingDeletes();
+            foreach (var entry in snapshot.Entries)
+            {
+                PendingDeletes.Add(entry);
+            }
+
+            var owned = snapshot.Entries.Count(e => e.IsCleanSlateOwned);
+            PendingQueueSummaryText = $"队列共 {snapshot.Entries.Count} 条（CleanSlate 写入 {owned} 条，其他软件 {snapshot.Entries.Count - owned} 条）"
+                + (snapshot.RemovedAfterReboot > 0 ? $" · 重启后已自动清理 {snapshot.RemovedAfterReboot} 条" : string.Empty)
+                + (snapshot.StillPresentAfterReboot > 0 ? $" · 重启后仍存在 {snapshot.StillPresentAfterReboot} 条，请检查占用进程" : string.Empty);
+        }
+        catch (Exception ex)
+        {
+            PendingQueueSummaryText = "读取待重启删除队列失败：" + ex.Message;
+        }
+    }
+
+    public string CancelPendingDelete(PendingQueueEntry entry)
+    {
+        var result = _workflow.CancelPendingDelete(entry);
+        LoadPendingDeletes();
+        StatusText = result.Message;
+        return result.Message;
+    }
+
+    // ---------- Policy & protection center ----------
+
+    public void LoadPolicyUi()
+    {
+        ProtectedDirectories.Clear();
+        foreach (var dir in _workflow.Policy.Document.ProtectedDirectories)
+        {
+            ProtectedDirectories.Add(dir);
+        }
+
+        RefreshPolicyUi();
+    }
+
+    public void RefreshPolicyUi()
+    {
+        OnPropertyChanged(nameof(PolicyAllowBatch));
+        OnPropertyChanged(nameof(PolicyAllowRegistry));
+        OnPropertyChanged(nameof(PolicyAllowAgentSensitive));
+        OnPropertyChanged(nameof(PolicyAllowForceRemoval));
+        OnPropertyChanged(nameof(CanBatchUninstall));
+        OnPropertyChanged(nameof(CanForceRemoval));
+        OnPropertyChanged(nameof(CanCleanupSelection));
+
+        var doc = _workflow.Policy.Document;
+        PolicySummaryText = $"批量卸载：{(doc.AllowBatchUninstall ? "开" : "关")} · 注册表删除：{(doc.AllowRegistryDelete ? "开" : "关")} · Agent 敏感层：{(doc.AllowAgentSensitive ? "开" : "关")} · 强制卸载：{(doc.AllowForceRemoval ? "开" : "关")} · 自定义保护目录 {doc.ProtectedDirectories.Count} 个";
+
+        PolicyAuditEntries.Clear();
+        try
+        {
+            foreach (var entry in _workflow.Audit.Recent(40))
+            {
+                PolicyAuditEntries.Add(entry);
+            }
+        }
+        catch
+        {
+            // audit display is best-effort
+        }
+
+        PolicyAuditSummaryText = PolicyAuditEntries.Count == 0
+            ? "暂无拦截或策略变更记录"
+            : $"最近记录 {PolicyAuditEntries.Count} 条（仅记录操作与路径，不记录文件内容）";
+        PolicyBatchSummary = BuildPolicyCardSummary("批量卸载入口", e => e.Operation.Contains("Batch", StringComparison.OrdinalIgnoreCase));
+        PolicyRegistrySummary = BuildPolicyCardSummary("注册表与 COM 删除", e => e.Operation.Contains("Registry", StringComparison.OrdinalIgnoreCase));
+        PolicyAgentSummary = BuildPolicyCardSummary("Agent L4/L5 敏感层", e => e.Operation.Contains("Agent", StringComparison.OrdinalIgnoreCase));
+        PolicyForceSummary = BuildPolicyCardSummary("强制卸载", e => e.Operation.Contains("Force", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private string BuildPolicyCardSummary(string what, Func<PolicyAuditEntry, bool> predicate)
+    {
+        var last = PolicyAuditEntries.FirstOrDefault(e => e.Kind == PolicyAuditKind.Blocked && predicate(e));
+        return last is null
+            ? $"拦截内容：{what}。最近拦截：暂无"
+            : $"拦截内容：{what}。最近拦截：{last.Target}（{last.Reason}，{last.Utc.ToLocalTime():MM-dd HH:mm}）";
+    }
+
+    public string AddProtectedDirectory(string rawPath)
+    {
+        var path = rawPath?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return "请输入本机完全限定目录，例如 D:\\重要资料。";
+        }
+
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(path).TrimEnd('\\');
+        }
+        catch (Exception ex)
+        {
+            return "路径无效：" + ex.Message;
+        }
+
+        if (normalized.Length <= 3)
+        {
+            return "不能把整个磁盘根目录设为保护目录。";
+        }
+
+        if (_workflow.Policy.Document.ProtectedDirectories.Any(d => d.Equals(normalized, StringComparison.OrdinalIgnoreCase)))
+        {
+            return "该目录已在保护列表中。";
+        }
+
+        _workflow.UpdatePolicy(d => d with { ProtectedDirectories = d.ProtectedDirectories.Append(normalized).ToList() }, "新增保护目录", normalized);
+        LoadPolicyUi();
+        return "已新增保护目录：" + normalized;
+    }
+
+    public string RemoveProtectedDirectory(string path)
+    {
+        _workflow.UpdatePolicy(
+            d => d with { ProtectedDirectories = d.ProtectedDirectories.Where(x => !x.Equals(path, StringComparison.OrdinalIgnoreCase)).ToList() },
+            "移除保护目录",
+            path);
+        LoadPolicyUi();
+        return "已移除保护目录：" + path;
+    }
+
+    public string ResetPolicyToDefault()
+    {
+        _workflow.ResetPolicy();
+        LoadPolicyUi();
+        return "已恢复默认策略；隔离区与恢复历史未删除。";
+    }
+
+    public string ImportPolicyFile(string path)
+    {
+        if (!PolicyWhitelist.TryReadFile(path, out var doc, out var error) || doc is null)
+        {
+            return "导入策略失败：" + (error ?? "未知错误");
+        }
+
+        _workflow.UpdatePolicy(_ => doc, "导入策略", Path.GetFileName(path));
+        LoadPolicyUi();
+        return "策略已导入并生效。";
+    }
+
+    public string ExportPolicyFile(string path)
+    {
+        try
+        {
+            _workflow.ExportPolicy(path);
+            return "策略已导出：" + path;
+        }
+        catch (Exception ex)
+        {
+            return "导出策略失败：" + ex.Message;
+        }
+    }
+
+    // ---------- Uninstall rule packs ----------
+
+    public RulePackSummary RulePackSummary => _workflow.RulePacks.GetSummary();
+
+    public string RulePackSummaryText
+    {
+        get
+        {
+            var s = RulePackSummary;
+            return $"内置规则 {s.BuiltinCount} 条（v{s.BuiltinVersion}）· 用户规则 {s.UserCount} 条{(s.UserVersion is null ? string.Empty : "（v" + s.UserVersion + "）")} · 生效 {s.EffectiveCount} 条";
+        }
+    }
+
+    public RulePackPreview PreviewUninstallRulePack(string path, string? expectedSha256 = null) =>
+        _workflow.RulePacks.PreviewImport(path, expectedSha256);
+
+    public RulePackImportResult ApplyUninstallRulePack(string path, string? expectedSha256 = null)
+    {
+        var result = _workflow.RulePacks.ApplyImport(path, expectedSha256);
+        StatusText = result.Message;
+        return result;
+    }
+
+    public RulePackExportResult ExportUninstallRulePack(string path)
+    {
+        var result = _workflow.RulePacks.ExportEffective(path);
+        StatusText = result.Message;
+        return result;
+    }
+
+    // ---------- Health inspection 2.0 ----------
+
+    public async Task<HealthInspectionResult> RunHealthInspection2Async()
+    {
+        if (HealthInspectionBusy)
+        {
+            return new HealthInspectionResult(false, false, null, null, "巡检正在进行中。");
+        }
+
+        if (_useDemoData)
+        {
+            HealthFindings.Clear();
+            HealthFindings.Add(new HealthFinding("demo", "新增残留", "示例残留缓存", @"C:\Demo\Cache", "演示数据，不会删除任何文件", HealthGrade.Info, "deep"));
+            HealthInspectionSummary = "演示模式：发现 1 项仅提示";
+            HealthInspectionCompare = "演示模式不写入快照。";
+            return new HealthInspectionResult(true, false, new HealthSnapshot(DateTime.UtcNow, Software.Count, HealthFindings.ToList(), []), null, HealthInspectionSummary);
+        }
+
+        HealthInspectionBusy = true;
+        _healthInspectionCts?.Dispose();
+        _healthInspectionCts = new CancellationTokenSource();
+        HealthInspectionSummary = "正在巡检（只读，不删除任何文件）…";
+        try
+        {
+            var progress = new Progress<string>(p => HealthInspectionSummary = p);
+            IProgress<string> report = progress;
+            var result = await _workflow.CreateHealthInspection().InspectAsync(_healthInspectionCts.Token, p => report.Report(p)).ConfigureAwait(true);
+            ApplyHealthInspectionResult(result);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            HealthInspectionSummary = "巡检失败：" + ex.Message;
+            return new HealthInspectionResult(false, false, null, null, HealthInspectionSummary, ex.Message);
+        }
+        finally
+        {
+            HealthInspectionBusy = false;
+            _healthInspectionCts?.Dispose();
+            _healthInspectionCts = null;
+        }
+    }
+
+    public void CancelHealthInspection()
+    {
+        _healthInspectionCts?.Cancel();
+        HealthInspectionSummary = "正在取消巡检…";
+    }
+
+    private void ApplyHealthInspectionResult(HealthInspectionResult result)
+    {
+        if (result.Cancelled)
+        {
+            HealthInspectionSummary = result.Summary;
+            return;
+        }
+
+        if (!result.Ok || result.Snapshot is null)
+        {
+            HealthInspectionSummary = result.Summary;
+            return;
+        }
+
+        HealthFindings.Clear();
+        foreach (var finding in result.Snapshot.Findings)
+        {
+            HealthFindings.Add(finding);
+        }
+
+        HealthInspectionSummary = result.Summary;
+        HealthInspectionCompare = result.Comparison is null
+            ? "首次巡检：已保存本地快照，下次巡检将自动对比。"
+            : $"对比上次：新增 {result.Comparison.NewCount} 项 · 已消失 {result.Comparison.ResolvedCount} 项 · 未变化 {result.Comparison.UnchangedCount} 项";
+        StatusText = result.Summary;
+    }
+
+    // ---------- Self update ----------
+
+    public async Task<UpdateDownloadResult> DownloadAndStageUpdateAsync(CancellationToken ct = default)
+    {
+        if (_useDemoData)
+        {
+            return new UpdateDownloadResult(false, "演示模式不下载更新。", "E_DEMO");
+        }
+
+        if (_lastRelease is null || !_lastRelease.HasUpdate)
+        {
+            return new UpdateDownloadResult(false, "请先检查更新并确认存在新版本。", "E_UPDATE_NONE");
+        }
+
+        UpdateSummary = "正在下载更新清单并校验签名…";
+        var download = await _workflow.SelfUpdate.DownloadAndVerifyAsync(_lastRelease, null, ct).ConfigureAwait(true);
+        if (!download.Ok || download.Manifest is null || string.IsNullOrWhiteSpace(download.PackagePath))
+        {
+            UpdateSummary = download.Message;
+            StatusText = download.Message;
+            return download;
+        }
+
+        UpdateSummary = "签名与 SHA-256 已通过，正在暂存安装包…";
+        var stage = _workflow.SelfUpdate.StageInstall(download.PackagePath, download.Manifest);
+        UpdateSummary = stage.Message;
+        StatusText = stage.Message;
+        return new UpdateDownloadResult(stage.Ok, stage.Message, stage.ErrorCode, download.Manifest, download.PackagePath, download.Sha256);
+    }
+
+    public string DefaultAppRoot
+    {
+        get
+        {
+            var baseDir = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\');
+            var parent = Path.GetDirectoryName(baseDir);
+            return Path.GetFileName(baseDir).Equals("App", StringComparison.OrdinalIgnoreCase) && parent is not null
+                ? parent
+                : baseDir;
+        }
+    }
+
+    public UpdateApplyResult ApplyStagedUpdate(string? appRoot = null)
+    {
+        var result = _workflow.SelfUpdate.ApplyStagedUpdate(appRoot ?? DefaultAppRoot);
+        UpdateSummary = result.Message;
+        StatusText = result.Message;
+        return result;
+    }
+
+    public UpdateApplyResult RollbackLastUpdate(string? appRoot = null)
+    {
+        var result = _workflow.SelfUpdate.RollbackLastInstall(appRoot ?? DefaultAppRoot);
+        UpdateSummary = result.Message;
+        StatusText = result.Message;
+        return result;
+    }
+
+    public PendingUpdateRecord? PendingUpdate => _workflow.SelfUpdate.LoadPending();
 
     // ---------- Shared helpers ----------
 

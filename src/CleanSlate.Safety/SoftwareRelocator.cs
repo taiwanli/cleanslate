@@ -8,10 +8,93 @@ namespace CleanSlate.Safety;
 /// </summary>
 public sealed class SoftwareRelocator
 {
-    private static readonly string RelocateRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "CleanSlate",
-        "relocate");
+    private readonly string _relocateRoot;
+    private readonly string _indexPath;
+
+    public SoftwareRelocator(string? relocateRoot = null)
+    {
+        _relocateRoot = Path.GetFullPath(relocateRoot ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CleanSlate",
+            "relocate"));
+        _indexPath = Path.Combine(_relocateRoot, "journals.json");
+    }
+
+    public string RelocateRoot => _relocateRoot;
+
+    public IReadOnlyList<RelocationRecord> ListJournals()
+    {
+        var records = LoadIndex();
+        var result = new List<RelocationRecord>(records.Count);
+        foreach (var record in records)
+        {
+            var status = record.Status;
+            try
+            {
+                if (File.Exists(record.JournalPath))
+                {
+                    var journal = JsonSerializer.Deserialize<RelocationJournal>(File.ReadAllText(record.JournalPath));
+                    if (journal is not null)
+                    {
+                        status = journal.Status;
+                    }
+                }
+            }
+            catch
+            {
+                // keep indexed status
+            }
+
+            result.Add(record with { Status = status });
+        }
+
+        return result.OrderByDescending(r => r.Utc).ToList();
+    }
+
+    private List<RelocationRecord> LoadIndex()
+    {
+        try
+        {
+            if (!File.Exists(_indexPath))
+            {
+                return [];
+            }
+
+            return JsonSerializer.Deserialize<List<RelocationRecord>>(File.ReadAllText(_indexPath)) ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private void SaveIndex(List<RelocationRecord> records)
+    {
+        try
+        {
+            Directory.CreateDirectory(_relocateRoot);
+            File.WriteAllText(_indexPath, JsonSerializer.Serialize(records, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch
+        {
+            // Index is best-effort; local journal remains authoritative.
+        }
+    }
+
+    private void IndexJournal(RelocationJournal journal, string journalPath)
+    {
+        var records = LoadIndex();
+        records.RemoveAll(r => r.JournalPath.Equals(journalPath, StringComparison.OrdinalIgnoreCase));
+        records.Add(new RelocationRecord(
+            journal.Source,
+            journal.Destination,
+            journal.BackupRoot,
+            journalPath,
+            journal.Utc,
+            journal.Mode,
+            journal.Status));
+        SaveIndex(records);
+    }
 
     public RelocationResult Relocate(string sourceDirectory, string destinationDirectory, bool copyMode = true)
     {
@@ -95,7 +178,7 @@ public sealed class SoftwareRelocator
             return RelocationResult.Fail(source, "E_SRC", ex.Message);
         }
 
-        var backupRoot = Path.Combine(RelocateRoot, DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N")[..6]);
+        var backupRoot = Path.Combine(_relocateRoot, DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N")[..6]);
         if (!HasFreeSpace(destination, sourceSize + 16 * 1024 * 1024))
         {
             return RelocationResult.Fail(destination, "E_DISK_SPACE", "Not enough free space on the destination drive.");
@@ -135,6 +218,7 @@ public sealed class SoftwareRelocator
 
             journal = journal with { Status = "Completed" };
             File.WriteAllText(journalPath, JsonSerializer.Serialize(journal));
+            IndexJournal(journal, journalPath);
             return RelocationResult.Ok(journal, journalPath);
         }
         catch (Exception ex)
@@ -291,7 +375,7 @@ public sealed class SoftwareRelocator
             return RelocationResult.Fail(fullJournalPath, "E_JOURNAL", "Journal does not belong to the recorded destination.");
         }
 
-        var relocateRootWithSep = Path.GetFullPath(RelocateRoot).TrimEnd('\\') + "\\";
+        var relocateRootWithSep = Path.GetFullPath(_relocateRoot).TrimEnd('\\') + "\\";
         if (!backupRoot.StartsWith(relocateRootWithSep, StringComparison.OrdinalIgnoreCase))
         {
             return RelocationResult.Fail(fullJournalPath, "E_JOURNAL", "Backup path is outside the CleanSlate backup root.");
@@ -345,7 +429,9 @@ public sealed class SoftwareRelocator
                 Directory.Delete(backupRoot, recursive: true);
             }
 
-            return RelocationResult.Ok(journal with { Status = "RolledBack" }, fullJournalPath);
+            var rolledBack = journal with { Status = "RolledBack" };
+            IndexJournal(rolledBack, fullJournalPath);
+            return RelocationResult.Ok(rolledBack, fullJournalPath);
         }
         catch (Exception ex)
         {
@@ -462,6 +548,15 @@ public sealed record RelocationJournal(
     string Source,
     string Destination,
     string BackupRoot,
+    DateTime Utc,
+    string Mode,
+    string Status);
+
+public sealed record RelocationRecord(
+    string Source,
+    string Destination,
+    string BackupRoot,
+    string JournalPath,
     DateTime Utc,
     string Mode,
     string Status);

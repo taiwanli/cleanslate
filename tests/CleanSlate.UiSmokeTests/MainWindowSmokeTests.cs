@@ -36,7 +36,7 @@ public class MainWindowSmokeTests
                 homeEmpty.Visibility.Should().Be(Visibility.Collapsed);
 
                 var versionText = window.FindName("VersionText").Should().BeOfType<TextBlock>().Subject;
-                versionText.Text.Should().Contain("当前版本").And.Contain("0.4.0");
+                versionText.Text.Should().Contain("当前版本").And.Contain("0.5.0");
 
                 var navSettings = window.FindName("NavSettings").Should().BeOfType<RadioButton>().Subject;
                 navSettings.IsChecked = true;
