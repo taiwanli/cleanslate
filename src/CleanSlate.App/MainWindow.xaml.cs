@@ -3,19 +3,22 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using CleanSlate.App.Services;
 using CleanSlate.App.ViewModels;
 using CleanSlate.Core;
 using CleanSlate.Uninstall;
 using Microsoft.Win32;
+using FluentWindow = Wpf.Ui.Controls.FluentWindow;
 
 namespace CleanSlate.App;
 
-public partial class MainWindow : Window
+public partial class MainWindow : FluentWindow
 {
     private readonly MainViewModel _viewModel = new();
     private ForceRemovalPlan? _lastForcePlan;
     private string _quarantineReturnPage = "Settings";
+    private string _currentPage = "Home";
     private bool _initializing = true;
     private bool _startupLoaded;
     private bool _backgroundLoaded;
@@ -102,15 +105,91 @@ public partial class MainWindow : Window
     private void ShowPage(string page)
     {
         // Null-safe: Checked events fire during InitializeComponent before named fields exist
-        if (PageHome is not null) PageHome.Visibility = page == "Home" ? Visibility.Visible : Visibility.Collapsed;
-        if (PageDeep is not null) PageDeep.Visibility = page == "Deep" ? Visibility.Visible : Visibility.Collapsed;
-        if (PageTools is not null) PageTools.Visibility = page == "Tools" ? Visibility.Visible : Visibility.Collapsed;
-        if (PageSettings is not null) PageSettings.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
-        if (PageQuarantine is not null) PageQuarantine.Visibility = page == "Quarantine" ? Visibility.Visible : Visibility.Collapsed;
-        if (PageHistory is not null) PageHistory.Visibility = page == "History" ? Visibility.Visible : Visibility.Collapsed;
-        if (PageBackground is not null) PageBackground.Visibility = page == "Background" ? Visibility.Visible : Visibility.Collapsed;
-        if (PageHealth is not null) PageHealth.Visibility = page == "Health" ? Visibility.Visible : Visibility.Collapsed;
-        if (PagePolicy is not null) PagePolicy.Visibility = page == "Policy" ? Visibility.Visible : Visibility.Collapsed;
+        if (PageHome is null) return;
+
+        var pages = new (string Name, Grid? Page)[]
+        {
+            ("Home", PageHome),
+            ("Deep", PageDeep),
+            ("Tools", PageTools),
+            ("Settings", PageSettings),
+            ("Quarantine", PageQuarantine),
+            ("History", PageHistory),
+            ("Background", PageBackground),
+            ("Health", PageHealth),
+            ("Policy", PagePolicy),
+        };
+
+        Grid? target = null;
+        foreach (var (name, pageControl) in pages)
+        {
+            if (pageControl is null) continue;
+            if (name == page)
+            {
+                target = pageControl;
+            }
+            else if (pageControl.Visibility != Visibility.Collapsed)
+            {
+                pageControl.Visibility = Visibility.Collapsed;
+                ResetPageMotion(pageControl);
+            }
+        }
+
+        var changed = !string.Equals(_currentPage, page, StringComparison.Ordinal);
+        _currentPage = page;
+        if (target is null) return;
+
+        var wasCollapsed = target.Visibility != Visibility.Visible;
+        target.Visibility = Visibility.Visible;
+
+        if (!changed && !wasCollapsed)
+        {
+            return;
+        }
+
+        if (!IsLoaded || !SystemParameters.ClientAreaAnimation)
+        {
+            ResetPageMotion(target);
+            return;
+        }
+
+        AnimatePageIn(target);
+    }
+
+    private static void AnimatePageIn(Grid page)
+    {
+        var duration = TimeSpan.FromMilliseconds(200);
+        var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+        page.BeginAnimation(OpacityProperty, null);
+        page.Opacity = 0.0;
+        page.BeginAnimation(
+            OpacityProperty,
+            new DoubleAnimation(0.0, 1.0, duration) { EasingFunction = easing });
+
+        var translate = page.RenderTransform as TranslateTransform;
+        if (translate is null || translate.IsFrozen)
+        {
+            translate = new TranslateTransform(0.0, 0.0);
+            page.RenderTransform = translate;
+        }
+
+        translate.BeginAnimation(TranslateTransform.YProperty, null);
+        translate.Y = 8.0;
+        translate.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(8.0, 0.0, duration) { EasingFunction = easing });
+    }
+
+    private static void ResetPageMotion(Grid page)
+    {
+        page.BeginAnimation(OpacityProperty, null);
+        page.Opacity = 1.0;
+        if (page.RenderTransform is TranslateTransform translate && !translate.IsFrozen)
+        {
+            translate.BeginAnimation(TranslateTransform.YProperty, null);
+            translate.Y = 0.0;
+        }
     }
 
     private void ApplyViewModelText(string? propertyName)
@@ -285,14 +364,15 @@ public partial class MainWindow : Window
 
     private void DarkToggle_Changed(object sender, RoutedEventArgs e)
     {
-        var dark = DarkToggle?.IsChecked == true;
-        var uri = dark
-            ? new Uri("pack://application:,,,/CleanSlate;component/Themes/GlassNeu.Dark.xaml", UriKind.Absolute)
-            : new Uri("pack://application:,,,/CleanSlate;component/Themes/GlassNeu.xaml", UriKind.Absolute);
-        var dict = new ResourceDictionary { Source = uri };
-        if (Resources.MergedDictionaries.Count == 0) Resources.MergedDictionaries.Add(dict);
-        else Resources.MergedDictionaries[0] = dict;
-        Background = (Brush)FindResource("BgCanvasBrush");
+        ApplyTheme(DarkToggle?.IsChecked == true);
+    }
+
+    private void ApplyTheme(bool dark)
+    {
+        ThemeSwitcher.Apply(WindowRoot, dark);
+
+        // Keep the window transparent so the FluentWindow backdrop remains visible.
+        Background = Brushes.Transparent;
     }
 
     private void LangBox_Changed(object sender, SelectionChangedEventArgs e)

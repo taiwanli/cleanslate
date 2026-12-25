@@ -1,11 +1,11 @@
 # Build CleanSlate installer (Inno Setup)
 # Prerequisites: Inno Setup 6 (ISCC.exe). Publish output at dist\App (self-contained).
 # Usage:
-#   pwsh tools/build-installer.ps1 [-Version 0.5.0] [-SkipPublish]
+#   pwsh tools/build-installer.ps1 [-Version 0.6.0] [-SkipPublish]
 #   pwsh tools/build-installer.ps1 -Sign -CertificateThumbprint <sha1>
 #   pwsh tools/build-installer.ps1 -Sign -PfxPath cert.pfx -PfxPassword <password>
 param(
-    [string]$Version = "0.5.0",
+    [string]$Version = "0.6.0",
     [switch]$SkipPublish,
     [switch]$Sign,
     [string]$CertificateThumbprint = "",

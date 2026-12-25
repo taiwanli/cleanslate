@@ -1,60 +1,137 @@
-﻿<Window x:Class="CleanSlate.App.MainWindow"
+<ui:FluentWindow x:Class="CleanSlate.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:controls="clr-namespace:CleanSlate.App.Controls"
         Title="简卸 CleanSlate"
         Height="760" Width="1220"
         MinHeight="640" MinWidth="1040"
         WindowStartupLocation="CenterScreen"
+        WindowBackdropType="Acrylic"
+        ExtendsContentIntoTitleBar="True"
+        WindowCornerPreference="Round"
         AllowDrop="True"
         Loaded="MainWindow_Loaded"
         Drop="Window_Drop"
         DragOver="Window_DragOver"
-        Background="{DynamicResource BgCanvasBrush}">
-    <Window.Resources>
+        Background="Transparent"
+        Foreground="{DynamicResource InkPrimaryBrush}"
+        FontFamily="Microsoft YaHei UI, Segoe UI">
+    <ui:FluentWindow.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Themes/GlassNeu.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
-    </Window.Resources>
+    </ui:FluentWindow.Resources>
 
-    <Grid Margin="16">
+    <Grid x:Name="WindowRoot" Background="Transparent" UseLayoutRounding="True"
+          TextElement.Foreground="{DynamicResource InkPrimaryBrush}">
+        <Border Background="{DynamicResource WindowCanvasBrush}" />
+        <Canvas x:Name="AmbientLayer" IsHitTestVisible="False" ClipToBounds="True">
+            <Ellipse Width="620" Height="620" Canvas.Right="-200" Canvas.Top="-260" Fill="{DynamicResource AmbientBlueBrush}" />
+            <Ellipse Width="520" Height="520" Canvas.Left="-180" Canvas.Bottom="-240" Fill="{DynamicResource AmbientCyanBrush}" />
+            <Ellipse Width="380" Height="380" Canvas.Right="120" Canvas.Bottom="-180" Fill="{DynamicResource AmbientGreenBrush}" />
+        </Canvas>
+        <Grid x:Name="ShellGrid">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="44" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <ui:TitleBar Grid.Row="0"
+                         Title="简卸 CleanSlate"
+                         Height="44"
+                         Margin="6,0,6,0"
+                         Background="Transparent"
+                         Foreground="{DynamicResource InkPrimaryBrush}"
+                         ShowMinimize="True"
+                         ShowMaximize="True"
+                         ShowClose="True">
+                <ui:TitleBar.Icon>
+                    <ui:SymbolIcon Symbol="Broom24" Foreground="{DynamicResource AccentBrush}" />
+                </ui:TitleBar.Icon>
+            </ui:TitleBar>
+
+            <Grid x:Name="ContentShell" Grid.Row="1" Margin="16,4,16,16">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="200" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Sidebar: 4 entries only -->
-        <Border Grid.Column="0" Style="{StaticResource GlassPanel}" Margin="0,0,12,0" VerticalAlignment="Stretch">
+        <!-- Sidebar navigation -->
+        <Border Grid.Column="0" Style="{StaticResource GlassPanel}" Padding="14,16" Margin="0,0,12,0" VerticalAlignment="Stretch">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Top">
-                    <TextBlock Text="简卸" FontSize="24" FontWeight="Bold"
-                               Foreground="{StaticResource InkPrimaryBrush}" Margin="4,4,0,20" />
-                    <RadioButton x:Name="NavHome" Style="{StaticResource NavButton}" Content="软件清理" Checked="NavHome_Checked" />
-                    <RadioButton x:Name="NavDeep" Style="{StaticResource NavButton}"
-                                 Content="深度清理" Checked="NavDeep_Checked" />
-                    <RadioButton x:Name="NavHistory" Style="{StaticResource NavButton}"
-                                 Content="历史与恢复" Checked="NavHistory_Checked" />
-                    <RadioButton x:Name="NavBackground" Style="{StaticResource NavButton}"
-                                 Content="后台治理" Checked="NavBackground_Checked" />
-                    <RadioButton x:Name="NavHealth" Style="{StaticResource NavButton}"
-                                 Content="软件体检" Checked="NavHealth_Checked" />
-                    <RadioButton x:Name="NavPolicy" Style="{StaticResource NavButton}"
-                                 Content="策略与保护" Checked="NavPolicy_Checked" />
-                    <RadioButton x:Name="NavTools" Style="{StaticResource NavButton}"
-                                 Content="工具箱" Checked="NavTools_Checked" />
-                    <RadioButton x:Name="NavSettings" Style="{StaticResource NavButton}"
-                                 Content="设置" Checked="NavSettings_Checked" />
+                    <StackPanel Orientation="Horizontal" Margin="4,2,0,18">
+                        <Border Width="34" Height="34" CornerRadius="11" Background="{DynamicResource AccentGradientBrush}">
+                            <ui:SymbolIcon Symbol="Broom24" FontSize="18" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="简卸" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="CleanSlate" FontSize="11" Foreground="{DynamicResource InkSecondaryBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+                    <RadioButton x:Name="NavHome" Style="{StaticResource NavButton}" Checked="NavHome_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Apps24" FontSize="18" Margin="0,0,10,0" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="软件清理" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavDeep" Style="{StaticResource NavButton}" Checked="NavDeep_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Broom24" FontSize="18" Margin="0,0,10,0" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="深度清理" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavHistory" Style="{StaticResource NavButton}" Checked="NavHistory_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="History24" FontSize="18" Margin="0,0,10,0" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="历史与恢复" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavBackground" Style="{StaticResource NavButton}" Checked="NavBackground_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="AppsList24" FontSize="18" Margin="0,0,10,0" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="后台治理" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavHealth" Style="{StaticResource NavButton}" Checked="NavHealth_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="HeartPulse24" FontSize="18" Margin="0,0,10,0" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="软件体检" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavPolicy" Style="{StaticResource NavButton}" Checked="NavPolicy_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="ShieldLock24" FontSize="18" Margin="0,0,10,0" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="策略与保护" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavTools" Style="{StaticResource NavButton}" Checked="NavTools_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Wrench24" FontSize="18" Margin="0,0,10,0" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="工具箱" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavSettings" Style="{StaticResource NavButton}" Checked="NavSettings_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="Settings24" FontSize="18" Margin="0,0,10,0" Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <TextBlock Text="设置" VerticalAlignment="Center" Foreground="{DynamicResource InkPrimaryBrush}" />
+                        </StackPanel>
+                    </RadioButton>
                 </StackPanel>
-                <Border DockPanel.Dock="Bottom" Style="{StaticResource GlassPanel}" Padding="12" Margin="0,12,0,0">
-                    <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"
-                               Text="默认清理至隔离区，可随时恢复。不删文档、桌面、下载。" />
+                <Border DockPanel.Dock="Bottom" Style="{StaticResource GlassInsetCard}" Padding="12" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Text="安全提示" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,0,0,4" />
+                        <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"
+                                   Text="默认清理至隔离区，可随时恢复。不删文档、桌面、下载。" />
+                    </StackPanel>
                 </Border>
             </DockPanel>
         </Border>
 
         <!-- Main -->
-        <Border Grid.Column="1" Style="{StaticResource GlassPanelStrong}" VerticalAlignment="Stretch">
+        <Border Grid.Column="1" Style="{StaticResource GlassPanelStrong}" Padding="22,18,22,14" VerticalAlignment="Stretch">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -74,7 +151,9 @@
                         <TextBlock Text="软件清理" Style="{StaticResource TitleText}" VerticalAlignment="Center" />
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <Button x:Name="BtnScan" Content="扫描选中残留"
-                                    Style="{StaticResource NeuButtonPrimary}" Margin="0,0,8,0" Click="BtnScan_Click" />
+                                    Style="{StaticResource NeuButtonPrimary}"
+                                    controls:SpotlightBehavior.IsEnabled="True"
+                                    Margin="0,0,8,0" Click="BtnScan_Click" />
                             <Button x:Name="BtnCancelScan" Content="取消扫描"
                                     Style="{StaticResource NeuButton}" Margin="0,0,8,0" IsEnabled="False" Click="BtnCancelScan_Click" />
                             <Button x:Name="BtnRefresh" Content="刷新"
@@ -85,10 +164,33 @@
                     </DockPanel>
 
                     <StackPanel Grid.Row="1" Margin="0,0,0,12">
-                        <TextBox x:Name="SearchBox" Style="{StaticResource NeuTextBox}"
-                                 TextChanged="SearchBox_TextChanged" ToolTip="按名称或发布者筛选" />
+                        <Grid>
+                            <TextBox x:Name="SearchBox" Style="{StaticResource NeuTextBox}"
+                                     Padding="38,9,12,9"
+                                     TextChanged="SearchBox_TextChanged" ToolTip="按名称或发布者筛选" />
+                            <ui:SymbolIcon Symbol="Search24" FontSize="16"
+                                           HorizontalAlignment="Left" VerticalAlignment="Center"
+                                           Margin="13,0,0,0"
+                                           Foreground="{DynamicResource InkSecondaryBrush}"
+                                           IsHitTestVisible="False" />
+                            <TextBlock Text="搜索软件名称或发布者…" Margin="38,0,0,0"
+                                       VerticalAlignment="Center" FontSize="13.5"
+                                       Foreground="{DynamicResource InkSecondaryBrush}"
+                                       IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
                         <ProgressBar x:Name="ScanProgress" Height="3" Margin="0,8,0,0" IsIndeterminate="True"
-                                     Visibility="Collapsed" Foreground="{StaticResource AccentBrush}" />
+                                     Visibility="Collapsed" Foreground="{DynamicResource AccentBrush}" />
                         <Border Style="{StaticResource SoftwareRow}" Margin="0,10,0,0" Padding="16">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
@@ -144,10 +246,10 @@
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Text="{Binding DisplayName}" FontSize="15"
                                                                FontWeight="SemiBold"
-                                                               Foreground="{StaticResource InkPrimaryBrush}" />
-                                                    <Border Style="{StaticResource RiskBadge}" Background="#D9F3E8"
+                                                               Foreground="{DynamicResource InkPrimaryBrush}" />
+                                                    <Border Style="{StaticResource RiskBadge}" Background="{DynamicResource RiskBadgeDefaultBackgroundBrush}"
                                                             Margin="8,0,0,0">
-                                                        <TextBlock Text="{Binding RiskText}" FontSize="11" />
+                                                        <TextBlock Text="{Binding RiskText}" FontSize="11" Foreground="{DynamicResource RiskBadgeDefaultForegroundBrush}" />
                                                     </Border>
                                                 </StackPanel>
                                                 <TextBlock Style="{StaticResource CaptionText}" TextTrimming="CharacterEllipsis">
@@ -192,17 +294,17 @@
                         <!-- steps -->
                         <Border Style="{StaticResource SoftwareRow}" Margin="0,8,0,6" Padding="12,10">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="Step1" Text="① 扫描" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
-                                <TextBlock Text="  →  " Foreground="{StaticResource InkSecondaryBrush}" />
-                                <TextBlock x:Name="Step2" Text="② 审阅" Foreground="{StaticResource InkSecondaryBrush}" />
-                                <TextBlock Text="  →  " Foreground="{StaticResource InkSecondaryBrush}" />
-                                <TextBlock x:Name="Step3" Text="③ 完成" Foreground="{StaticResource InkSecondaryBrush}" />
+                                <TextBlock x:Name="Step1" Text="① 扫描" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                <TextBlock Text="  →  " Foreground="{DynamicResource InkSecondaryBrush}" />
+                                <TextBlock x:Name="Step2" Text="② 审阅" Foreground="{DynamicResource InkSecondaryBrush}" />
+                                <TextBlock Text="  →  " Foreground="{DynamicResource InkSecondaryBrush}" />
+                                <TextBlock x:Name="Step3" Text="③ 完成" Foreground="{DynamicResource InkSecondaryBrush}" />
                             </StackPanel>
                         </Border>
 
                         <!-- L4/L5 folded advanced section -->
                         <Expander Header="高级 · Agent 凭据与模型（L4/L5）" Margin="0,0,0,6"
-                                  Foreground="{StaticResource InkPrimaryBrush}">
+                                  Foreground="{DynamicResource InkPrimaryBrush}">
                             <StackPanel Margin="8,6,0,4">
                                 <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"
                                            Text="这一层可能包含登录凭据、会话配置或本地模型。默认不显示、不勾选。载入后必须逐项确认，并在清理前导出备份；原文件仍会进入隔离区，可在隔离区管理中恢复。" />
@@ -248,12 +350,12 @@
                                             <StackPanel Grid.Column="1">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Text="{Binding Kind}" FontWeight="SemiBold"
-                                                               Foreground="{StaticResource InkPrimaryBrush}" />
-                                                    <Border Margin="8,0,0,0" CornerRadius="8" Padding="8,2" Background="#FFF0C9">
-                                                        <TextBlock Text="{Binding RiskText}" FontSize="11" />
+                                                               Foreground="{DynamicResource InkPrimaryBrush}" />
+                                                    <Border Margin="8,0,0,0" CornerRadius="10" Padding="8,2" Background="{DynamicResource RiskBadgeWarnBackgroundBrush}">
+                                                        <TextBlock Text="{Binding RiskText}" FontSize="11" Foreground="{DynamicResource RiskBadgeWarnForegroundBrush}" />
                                                     </Border>
-                                                    <Border Margin="6,0,0,0" CornerRadius="8" Padding="8,2" Background="#E8EEF7">
-                                                        <TextBlock Text="{Binding EvidenceText}" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+                                                    <Border Margin="6,0,0,0" CornerRadius="10" Padding="8,2" Background="{DynamicResource RiskBadgeInfoBackgroundBrush}">
+                                                        <TextBlock Text="{Binding EvidenceText}" FontSize="11" Foreground="{DynamicResource RiskBadgeInfoForegroundBrush}" TextTrimming="CharacterEllipsis" MaxWidth="360" />
                                                     </Border>
                                                 </StackPanel>
                                                 <TextBlock Text="{Binding PathOrKey}" FontFamily="Consolas" FontSize="12"
@@ -291,7 +393,7 @@
 
                     <!-- Bottom confirm bar -->
                     <Border x:Name="ConfirmBar" Grid.Row="2" Style="{StaticResource GlassPanel}" Padding="16,12"
-                            Margin="0,12,0,0" Background="#80D0E8FF">
+                            Margin="0,12,0,0" Background="{DynamicResource GlassConfirmBarBrush}">
                         <DockPanel>
                             <Button x:Name="BtnConfirmClean" DockPanel.Dock="Right" Content="确认清理到隔离区"
                                     Style="{StaticResource NeuButtonPrimary}" Click="BtnClean_Click" />
@@ -316,7 +418,7 @@
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
                                     <TextBlock Text="强制卸载" FontSize="15" FontWeight="SemiBold"
-                                               Foreground="{StaticResource InkPrimaryBrush}" />
+                                               Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,8"
                                                Text="拖入文件夹/快捷方式，反查痕迹；打开向导后按类型逐项勾选清理。" />
                                     <StackPanel Orientation="Horizontal">
@@ -332,7 +434,7 @@
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
                                     <TextBlock Text="安装监控" FontSize="15" FontWeight="SemiBold"
-                                               Foreground="{StaticResource InkPrimaryBrush}" />
+                                               Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,8" TextWrapping="Wrap"
                                                Text="按顺序操作：① 点击开始记录 → ② 运行安装包 → ③ 点击结束记录并生成映射报告。扫描范围为常见用户数据目录与 Program Files（最多 3 层）。" />
                                     <StackPanel Orientation="Horizontal">
@@ -348,7 +450,7 @@
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
                                     <TextBlock Text="浏览器扩展" FontSize="15" FontWeight="SemiBold"
-                                               Foreground="{StaticResource InkPrimaryBrush}" />
+                                               Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <Button x:Name="BtnReloadExt" Content="扫描扩展" Style="{StaticResource NeuButton}"
                                             HorizontalAlignment="Left" Margin="0,8,0,0" Click="BtnReloadExt_Click" />
                                     <ItemsControl x:Name="ExtensionList" Margin="0,8,0,0">
@@ -366,7 +468,7 @@
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
                                     <TextBlock Text="软件搬迁" FontSize="15" FontWeight="SemiBold"
-                                               Foreground="{StaticResource InkPrimaryBrush}" />
+                                               Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBox x:Name="RelocSrc" Style="{StaticResource NeuTextBox}" Margin="0,8,0,0" ToolTip="源目录" />
                                     <TextBox x:Name="RelocDst" Style="{StaticResource NeuTextBox}" Margin="0,8,0,0" ToolTip="目标目录" />
                                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -417,7 +519,7 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel Margin="0,2">
-                                            <TextBlock FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" Text="{Binding Action}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" Text="{Binding Action}" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Style="{StaticResource CaptionText}" Text="{Binding Target}" TextWrapping="Wrap" />
                                             <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap">
                                                 <Run Text="{Binding State}" /> · <Run Text="{Binding Message}" />
@@ -575,7 +677,7 @@
                                     <StackPanel>
                                         <DockPanel>
                                             <TextBlock DockPanel.Dock="Right" Style="{StaticResource CaptionText}" Text="{Binding GradeText}" Margin="12,0,0,0" />
-                                            <TextBlock FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis">
+                                            <TextBlock FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" TextTrimming="CharacterEllipsis">
                                                 <Run Text="{Binding Category}" /> · <Run Text="{Binding Title}" />
                                             </TextBlock>
                                         </DockPanel>
@@ -599,7 +701,7 @@
 
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
-                                    <TextBlock Text="保护开关" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Text="保护开关" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <CheckBox x:Name="ChkPolicyBatch" Content="允许批量卸载（关闭后批量卸载入口禁用并在执行时二次拦截）" Margin="0,8,0,0" Checked="PolicyToggle_Changed" Unchecked="PolicyToggle_Changed" />
                                     <CheckBox x:Name="ChkPolicyRegistry" Content="允许注册表 / COM 删除（关闭后深清时跳过并写审计）" Margin="0,6,0,0" Checked="PolicyToggle_Changed" Unchecked="PolicyToggle_Changed" />
                                     <CheckBox x:Name="ChkPolicyAgent" Content="允许清理 Agent L4/L5 凭据与模型层（关闭后即使确认也拒绝）" Margin="0,6,0,0" Checked="PolicyToggle_Changed" Unchecked="PolicyToggle_Changed" />
@@ -615,7 +717,7 @@
 
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
-                                    <TextBlock Text="自定义保护目录" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Text="自定义保护目录" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,8" TextWrapping="Wrap"
                                                Text="保护目录及其子目录中的文件不会被清理或强制卸载。请输入本机完全限定的目录，例如 D:\重要资料。" />
                                     <StackPanel Orientation="Horizontal">
@@ -629,7 +731,7 @@
 
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
-                                    <TextBlock Text="策略执行卡片" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Text="策略执行卡片" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBlock x:Name="PolicyBatchSummary" Style="{StaticResource CaptionText}" Margin="0,6,0,0" TextWrapping="Wrap" />
                                     <TextBlock x:Name="PolicyRegistrySummary" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                     <TextBlock x:Name="PolicyAgentSummary" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap" />
@@ -639,7 +741,7 @@
 
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
-                                    <TextBlock Text="策略审计记录" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Text="策略审计记录" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBlock x:Name="PolicyAuditSummaryText" Style="{StaticResource CaptionText}" Margin="0,4,0,6" TextWrapping="Wrap" />
                                     <ListBox x:Name="PolicyAuditList" Height="160" DisplayMemberPath="DisplayText" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
                                     <TextBlock Style="{StaticResource CaptionText}" Margin="0,6,0,0" TextWrapping="Wrap"
@@ -660,7 +762,7 @@
 
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
-                                    <TextBlock Text="外观与语言" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Text="外观与语言" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                         <TextBlock Text="语言" VerticalAlignment="Center" Margin="0,0,12,0" />
                                         <ComboBox x:Name="LangBox" Width="120" SelectionChanged="LangBox_Changed">
@@ -675,7 +777,7 @@
 
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
-                                    <TextBlock Text="安全与恢复" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Text="安全与恢复" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,8"
                                                Text="清理默认进入隔离区。注册表删除前自动备份。可逐条或整任务恢复，也可永久删除。" />
                                     <StackPanel Orientation="Horizontal">
@@ -704,7 +806,7 @@
 
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
-                                    <TextBlock Text="规则与更新" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Text="规则与更新" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                         <Button x:Name="BtnUpdateRules" Content="重载本地规则" Style="{StaticResource NeuButton}" Click="BtnUpdateRules_Click" />
                                         <Button x:Name="BtnCdnUpdate" Content="从 CDN 更新规则" Style="{StaticResource NeuButton}" Margin="8,0,0,0" Click="BtnCdnUpdate_Click" />
@@ -713,7 +815,7 @@
                                     <TextBlock x:Name="RuleDetail" Style="{StaticResource CaptionText}" Margin="0,8,0,0" TextWrapping="Wrap" />
                                     <Border Margin="0,10,0,0" Padding="10" BorderThickness="1" CornerRadius="8">
                                         <StackPanel>
-                                            <TextBlock Text="通用卸载规则包" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                            <TextBlock Text="通用卸载规则包" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                             <TextBlock x:Name="RulePackSummaryText" Style="{StaticResource CaptionText}" Margin="0,4,0,6" TextWrapping="Wrap" />
                                             <StackPanel Orientation="Horizontal">
                                                 <Button x:Name="BtnImportUninstallRulePack" Content="导入卸载规则包…" Style="{StaticResource NeuButton}" Click="BtnImportUninstallRulePack_Click" />
@@ -744,7 +846,7 @@
 
                             <Border Style="{StaticResource SoftwareRow}">
                                 <StackPanel>
-                                    <TextBlock Text="诊断" FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}" />
+                                    <TextBlock Text="诊断" FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}" />
                                     <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,8" TextWrapping="Wrap"
                                                Text="导出本地诊断 ZIP：程序版本、运行环境、设置、最近启动日志、隔离区摘要、撤销任务摘要和最近清理报告。不会自动上传网络。" />
                                     <Button x:Name="BtnExportDiag" Content="导出诊断报告" Style="{StaticResource NeuButton}" HorizontalAlignment="Left" Click="BtnExportDiag_Click" />
@@ -797,7 +899,7 @@
                                                        Text="{Binding SizeText}" Margin="12,0,0,0" />
                                             <TextBlock DockPanel.Dock="Right" Style="{StaticResource CaptionText}"
                                                        Text="{Binding StatusText}" Margin="12,0,0,0" />
-                                            <TextBlock FontWeight="SemiBold" Foreground="{StaticResource InkPrimaryBrush}"
+                                            <TextBlock FontWeight="SemiBold" Foreground="{DynamicResource InkPrimaryBrush}"
                                                        Text="{Binding SourcePath}" TextTrimming="CharacterEllipsis" />
                                         </DockPanel>
                                         <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap">
@@ -819,5 +921,7 @@
                 </DockPanel>
             </Grid>
         </Border>
+            </Grid>
+        </Grid>
     </Grid>
-</Window>
+</ui:FluentWindow>

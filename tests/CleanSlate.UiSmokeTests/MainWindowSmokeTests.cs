@@ -1,9 +1,12 @@
 using System.Collections;
+using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using CleanSlate.App;
+using CleanSlate.App.Controls;
 using CleanSlate.App.Services;
 using CleanSlate.App.ViewModels;
 using CleanSlate.Core;
@@ -36,7 +39,11 @@ public class MainWindowSmokeTests
                 homeEmpty.Visibility.Should().Be(Visibility.Collapsed);
 
                 var versionText = window.FindName("VersionText").Should().BeOfType<TextBlock>().Subject;
-                versionText.Text.Should().Contain("当前版本").And.Contain("0.5.0");
+                versionText.Text.Should().Contain("当前版本").And.Contain("0.6.0");
+
+                var btnScan = window.FindName("BtnScan").Should().BeOfType<Button>().Subject;
+                ButtonMotion.GetIsEnabled(btnScan).Should().BeTrue();
+                SpotlightBehavior.GetIsEnabled(btnScan).Should().BeTrue();
 
                 var navSettings = window.FindName("NavSettings").Should().BeOfType<RadioButton>().Subject;
                 navSettings.IsChecked = true;
@@ -53,12 +60,17 @@ public class MainWindowSmokeTests
                 navHome.IsChecked = true;
                 window.FindName("PageHome").Should().BeOfType<Grid>().Subject.Visibility.Should().Be(Visibility.Visible);
 
-                // Dark theme toggle swaps the merged theme dictionary at runtime.
+                // Dark theme applies an overlay below the Window so FluentWindow style stays valid.
                 var darkToggle = window.FindName("DarkToggle").Should().BeOfType<CheckBox>().Subject;
+                var root = window.FindName("WindowRoot").Should().BeOfType<Grid>().Subject;
+                ((SolidColorBrush)root.FindResource("InkPrimaryBrush")).Color.Should().Be(Color.FromRgb(0x0F, 0x1C, 0x2E));
                 darkToggle.IsChecked = true;
                 window.Background.Should().NotBeNull();
+                ((SolidColorBrush)root.FindResource("InkPrimaryBrush")).Color.Should().Be(Color.FromRgb(0xEA, 0xF2, 0xFF));
+                root.FindResource("GlassPanelStrongBrush").Should().NotBeNull();
                 darkToggle.IsChecked = false;
                 window.Background.Should().NotBeNull();
+                ((SolidColorBrush)root.FindResource("InkPrimaryBrush")).Color.Should().Be(Color.FromRgb(0x0F, 0x1C, 0x2E));
             }
             finally
             {
@@ -123,6 +135,92 @@ public class MainWindowSmokeTests
             var empty = new ForceRemovalWindow(new ForceRemovalPlan("none", [], []), _ => null);
             empty.FindName("BtnExecute").Should().BeOfType<Button>().Subject.IsEnabled.Should().BeFalse();
         });
+    }
+
+    [Fact]
+    public void Theme_token_dictionaries_keep_identical_keys()
+    {
+        RunOnSta(() =>
+        {
+            var light = LoadThemeDictionary("src/CleanSlate.App/Themes/Tokens.Light.xaml");
+            var dark = LoadThemeDictionary("src/CleanSlate.App/Themes/Tokens.Dark.xaml");
+            var lightKeys = light.Keys.Cast<object>().Select(k => k.ToString()).OrderBy(k => k).ToList();
+            var darkKeys = dark.Keys.Cast<object>().Select(k => k.ToString()).OrderBy(k => k).ToList();
+            darkKeys.Should().Equal(lightKeys);
+
+            foreach (var key in new[]
+                     {
+                         "InkPrimaryBrush", "BgCanvasBrush", "WindowCanvasBrush", "GlassPanelStrongBrush",
+                         "GlassRowBrush", "ControlStrokeBrush", "FocusRingBrush", "DangerTextBrush",
+                         "RiskBadgeWarnForegroundBrush", "ScrollThumbBrush",
+                     })
+            {
+                light.Contains(key).Should().BeTrue();
+                dark.Contains(key).Should().BeTrue();
+            }
+        });
+    }
+
+    [Fact]
+    public void Secondary_windows_follow_dark_theme_and_show_in_glass_style()
+    {
+        RunOnSta(() =>
+        {
+            var main = new MainWindow();
+            ForceRemovalWindow? force = null;
+            try
+            {
+                main.Show();
+                PumpDispatcher();
+                var darkToggle = main.FindName("DarkToggle").Should().BeOfType<CheckBox>().Subject;
+                darkToggle.IsChecked = true;
+
+                var plan = new ForceRemovalPlan(
+                    "Demo",
+                    ["Demo"],
+                    [
+                        new ForceRemovalTarget(ForceRemovalKind.Folder, @"C:\Demo\App", "hint"),
+                        new ForceRemovalTarget(ForceRemovalKind.RegistryKey, @"HKCU\Software\Demo", "hint"),
+                    ]);
+                force = new ForceRemovalWindow(plan, _ => null);
+                force.Show();
+                PumpDispatcher();
+                force.FindName("FileTargetList").Should().NotBeNull();
+                var root = force.FindName("WindowRoot").Should().BeOfType<Grid>().Subject;
+                ((SolidColorBrush)root.FindResource("InkPrimaryBrush")).Color.Should().Be(Color.FromRgb(0xEA, 0xF2, 0xFF));
+                force.Close();
+                force = null;
+
+                darkToggle.IsChecked = false;
+            }
+            finally
+            {
+                force?.Close();
+                if (main.FindName("DarkToggle") is CheckBox toggle)
+                {
+                    toggle.IsChecked = false;
+                }
+
+                main.Close();
+            }
+        });
+    }
+
+    private static ResourceDictionary LoadThemeDictionary(string relativePath)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, relativePath);
+            if (File.Exists(candidate))
+            {
+                return (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(File.ReadAllText(candidate));
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException($"Could not locate {relativePath} from {AppContext.BaseDirectory}");
     }
 
     private static void PumpDispatcher()

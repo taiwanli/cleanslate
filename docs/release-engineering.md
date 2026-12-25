@@ -1,10 +1,10 @@
-# 发布与质量工程（v0.5）
+# 发布与质量工程（v0.6）
 
-本文档说明 CleanSlate 0.5.0 的构建、测试、静态检查、签名、UAC 验证与发布产物流程。所有命令都在仓库根目录执行。
+本文档说明 CleanSlate 0.6.0 的构建、测试、静态检查、签名、UAC 验证与发布产物流程。所有命令都在仓库根目录执行。
 
 ## 1. 版本与质量闸门
 
-版本号统一定义在 `Directory.Build.props`（`0.5.0`）、`installer/CleanSlate.iss` 与 `tools/build-installer.ps1` 默认值中；发布前确认三处一致，并更新 `CHANGELOG.md`。`tools/check-release-readiness.ps1` 会自动核对版本、CHANGELOG、内置规则、更新公钥与测试产物。
+版本号统一定义在 `Directory.Build.props`（`0.6.0`）、`installer/CleanSlate.iss` 与 `tools/build-installer.ps1` 默认值中；发布前确认三处一致，并更新 `CHANGELOG.md`。`tools/check-release-readiness.ps1` 会自动核对版本、CHANGELOG、内置规则、更新公钥与测试产物。
 
 ```powershell
 # 还原与 Release 构建（要求 0 警告 0 错误）
@@ -29,7 +29,7 @@ pwsh -File tools\check-release-readiness.ps1
 .\tools\publish-portable.ps1 -Configuration Release -Output dist -Runtime win-x64
 
 # Inno Setup 安装包（需要安装 Inno Setup 6，提供 ISCC.exe）
-.\tools\build-installer.ps1 -Version 0.5.0
+.\tools\build-installer.ps1 -Version 0.6.0
 ```
 
 便携脚本会校验 WPF 核心 DLL 未被覆盖，把 `docs\rules\uninstall-rules.json` 复制到 `dist\rules` 与 `dist\App\rules`（应用运行时读取后者），并把 SHA-256 写入 `dist\*.zip.sha256`。当前开发机未安装 Inno Setup 6，安装包未在本机生成；正式发布需在安装 Inno Setup 6 的机器或 CI 上执行。
@@ -85,9 +85,9 @@ pwsh -File tools\check-release-readiness.ps1
 
 ```powershell
 pwsh -File tools\sign-update-manifest.ps1 `
-  -Version 0.5.0 `
+  -Version 0.6.0 `
   -AssetPath dist\CleanSlate-portable-win-x64-<时间戳>.zip `
-  -DownloadUrl https://github.com/taiwanli/cleanslate/releases/download/v0.5.0/<ZIP 文件名> `
+  -DownloadUrl https://github.com/taiwanli/cleanslate/releases/download/v0.6.0/<ZIP 文件名> `
   -PrivateKeyPath ..\cleanslate-release-private-key.pem `
   -OutputPath dist\update-manifest.json
 ```

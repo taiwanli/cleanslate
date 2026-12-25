@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows;
+using CleanSlate.App.Services;
 using CleanSlate.Uninstall;
+using FluentWindow = Wpf.Ui.Controls.FluentWindow;
 
 namespace CleanSlate.App;
 
@@ -39,7 +41,7 @@ public sealed class ForceResultRow
     public required string Message { get; init; }
 }
 
-public partial class ForceRemovalWindow : Window
+public partial class ForceRemovalWindow : FluentWindow
 {
     private readonly ForceRemovalPlan _plan;
     private readonly Func<IReadOnlyList<string>, ForceRemovalExecutionResult?> _execute;
@@ -50,6 +52,7 @@ public partial class ForceRemovalWindow : Window
     public ForceRemovalWindow(ForceRemovalPlan plan, Func<IReadOnlyList<string>, ForceRemovalExecutionResult?> execute)
     {
         InitializeComponent();
+        ThemeSwitcher.Apply(WindowRoot, ThemeSwitcher.IsDark);
         _plan = plan;
         _execute = execute;
         QueryText.Text = $"目标：{plan.Query}（匹配提示：{string.Join("、", plan.Hints.DefaultIfEmpty("无"))}）";

@@ -1,7 +1,7 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "assetName": "CleanSlate-portable-win-x64-20261225-120000.zip",
-  "downloadUrl": "https://github.com/taiwanli/cleanslate/releases/download/v0.5.0/CleanSlate-portable-win-x64-20261225-120000.zip",
+  "downloadUrl": "https://github.com/taiwanli/cleanslate/releases/download/v0.6.0/CleanSlate-portable-win-x64-20261225-120000.zip",
   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "signatureAlgorithm": "RSA-SHA256",
   "signature": "REPLACE_WITH_BASE64_SIGNATURE_FROM_tools/sign-update-manifest.ps1",

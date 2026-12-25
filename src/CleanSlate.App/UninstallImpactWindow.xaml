@@ -1,89 +1,151 @@
-<Window x:Class="CleanSlate.App.UninstallImpactWindow"
+<ui:FluentWindow x:Class="CleanSlate.App.UninstallImpactWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="卸载影响预览" Height="560" Width="680"
-        MinHeight="440" MinWidth="560"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="卸载影响预览" Height="600" Width="720"
+        MinHeight="460" MinWidth="580"
         WindowStartupLocation="CenterOwner"
-        Background="#F6F8FB"
+        WindowBackdropType="Acrylic"
+        ExtendsContentIntoTitleBar="True"
+        WindowCornerPreference="Round"
+        Background="Transparent"
+        Foreground="{DynamicResource InkPrimaryBrush}"
         FontFamily="Microsoft YaHei UI, Segoe UI">
-    <Grid Margin="20">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <ui:FluentWindow.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/GlassNeu.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </ui:FluentWindow.Resources>
 
-        <StackPanel Grid.Row="0">
-            <TextBlock Text="卸载前影响预览" FontSize="20" FontWeight="SemiBold" Foreground="#1A2330" />
-            <TextBlock x:Name="SoftwareText" Margin="0,8,0,0" FontSize="15" Foreground="#1A2330" TextWrapping="Wrap" />
-            <TextBlock x:Name="SummaryText" Margin="0,4,0,0" Foreground="#52606D" TextWrapping="Wrap" />
-        </StackPanel>
+    <Grid x:Name="WindowRoot" Background="Transparent" UseLayoutRounding="True">
+        <Border Background="{DynamicResource WindowCanvasBrush}" />
+        <Canvas IsHitTestVisible="False" ClipToBounds="True">
+            <Ellipse Width="560" Height="560" Canvas.Right="-200" Canvas.Top="-240" Fill="{DynamicResource AmbientBlueBrush}" />
+            <Ellipse Width="440" Height="440" Canvas.Left="-180" Canvas.Bottom="-220" Fill="{DynamicResource AmbientCyanBrush}" />
+        </Canvas>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="44" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <ui:TitleBar Grid.Row="0"
+                         Title="卸载影响预览"
+                         Height="44"
+                         Margin="6,0,6,0"
+                         Background="Transparent"
+                         Foreground="{DynamicResource InkPrimaryBrush}"
+                         ShowMinimize="False"
+                         ShowMaximize="False"
+                         ShowClose="True" />
 
-        <Border Grid.Row="1" Margin="0,12,0,8" Padding="12,8" CornerRadius="8" Background="#FFF4D6">
-            <TextBlock Text="卸载程序运行后可能修改这些关联项。勾选关闭进程只会结束本次列出的相关进程；不勾选则默认保持运行。"
-                       Foreground="#6B4E00" TextWrapping="Wrap" />
-        </Border>
+            <Grid Grid.Row="1" Margin="16,4,16,16">
+                <Border Style="{StaticResource GlassPanelStrong}" Padding="22,18,22,16">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <StackPanel>
-                <TextBlock x:Name="ProcessHeader" FontWeight="SemiBold" Foreground="#1A2330" Margin="0,4,0,4" />
-                <ItemsControl x:Name="ProcessList" Margin="0,0,0,8">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding}" Margin="8,2,0,2" Foreground="#334155" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                        <StackPanel Grid.Row="0">
+                            <TextBlock Text="卸载前影响预览" Style="{StaticResource TitleText}" />
+                            <TextBlock x:Name="SoftwareText" Margin="0,8,0,0" FontSize="15"
+                                       Foreground="{DynamicResource InkPrimaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="SummaryText" Margin="0,4,0,0" Style="{StaticResource BodyText}" TextWrapping="Wrap" />
+                        </StackPanel>
 
-                <TextBlock x:Name="StartupHeader" FontWeight="SemiBold" Foreground="#1A2330" Margin="0,4,0,4" />
-                <ItemsControl x:Name="StartupList" Margin="0,0,0,8">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding}" Margin="8,2,0,2" Foreground="#334155" TextWrapping="Wrap" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                        <Border Grid.Row="1" Margin="0,12,0,10" Padding="12,9" CornerRadius="12"
+                                Background="{DynamicResource WarningTintBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeBrush}" BorderThickness="1">
+                            <TextBlock Text="卸载程序运行后可能修改这些关联项。勾选关闭进程只会结束本次列出的相关进程；不勾选则默认保持运行。"
+                                       Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" LineHeight="20" />
+                        </Border>
 
-                <TextBlock x:Name="ServiceHeader" FontWeight="SemiBold" Foreground="#1A2330" Margin="0,4,0,4" />
-                <ItemsControl x:Name="ServiceList" Margin="0,0,0,8">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding}" Margin="8,2,0,2" Foreground="#334155" TextWrapping="Wrap" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                        <Border Grid.Row="2" Style="{StaticResource GlassInsetCard}" Padding="14,10,8,10">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock x:Name="ProcessHeader" Style="{StaticResource BodyText}" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,4,0,4" />
+                                    <ItemsControl x:Name="ProcessList" Margin="0,0,0,8">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" Margin="8,2,0,2"
+                                                           Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
 
-                <TextBlock x:Name="TaskHeader" FontWeight="SemiBold" Foreground="#1A2330" Margin="0,4,0,4" />
-                <ItemsControl x:Name="TaskList" Margin="0,0,0,8">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding}" Margin="8,2,0,2" Foreground="#334155" TextWrapping="Wrap" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                                    <TextBlock x:Name="StartupHeader" Style="{StaticResource BodyText}" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,4,0,4" />
+                                    <ItemsControl x:Name="StartupList" Margin="0,0,0,8">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" Margin="8,2,0,2"
+                                                           Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
 
-                <TextBlock x:Name="ExtensionHeader" FontWeight="SemiBold" Foreground="#1A2330" Margin="0,4,0,4" />
-                <ItemsControl x:Name="ExtensionList" Margin="0,0,0,8">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding}" Margin="8,2,0,2" Foreground="#334155" TextWrapping="Wrap" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                                    <TextBlock x:Name="ServiceHeader" Style="{StaticResource BodyText}" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,4,0,4" />
+                                    <ItemsControl x:Name="ServiceList" Margin="0,0,0,8">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" Margin="8,2,0,2"
+                                                           Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
 
-                <TextBlock x:Name="EmptyText" Visibility="Collapsed" Text="未发现关联进程、启动项、服务、计划任务或浏览器扩展。"
-                           Foreground="#52606D" Margin="8,12,0,0" />
-            </StackPanel>
-        </ScrollViewer>
+                                    <TextBlock x:Name="TaskHeader" Style="{StaticResource BodyText}" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,4,0,4" />
+                                    <ItemsControl x:Name="TaskList" Margin="0,0,0,8">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" Margin="8,2,0,2"
+                                                           Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
 
-        <DockPanel Grid.Row="3" Margin="0,14,0,0">
-            <CheckBox x:Name="CloseProcessesCheck" Content="卸载前关闭相关进程（默认不勾选）"
-                      VerticalAlignment="Center" Foreground="#1A2330" />
-            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                <Button Content="继续卸载" Width="100" Height="34" IsDefault="True" Click="BtnContinue_Click" />
-                <Button Content="取消" Width="80" Height="34" Margin="8,0,0,0" IsCancel="True" Click="BtnCancel_Click" />
-            </StackPanel>
-        </DockPanel>
+                                    <TextBlock x:Name="ExtensionHeader" Style="{StaticResource BodyText}" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource InkPrimaryBrush}" Margin="0,4,0,4" />
+                                    <ItemsControl x:Name="ExtensionList" Margin="0,0,0,8">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" Margin="8,2,0,2"
+                                                           Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock x:Name="EmptyText" Visibility="Collapsed"
+                                               Text="未发现关联进程、启动项、服务、计划任务或浏览器扩展。"
+                                               Style="{StaticResource BodyText}" Margin="8,12,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+
+                        <DockPanel Grid.Row="3" Margin="0,14,0,0" LastChildFill="False">
+                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource CaptionText}" VerticalAlignment="Center"
+                                       Text="仅关闭本次列出的进程" />
+                            <CheckBox x:Name="CloseProcessesCheck" DockPanel.Dock="Left"
+                                      Content="卸载前关闭相关进程（默认不勾选）"
+                                      VerticalAlignment="Center" Margin="12,0,12,0"
+                                      Foreground="{DynamicResource InkPrimaryBrush}" />
+                            <Button DockPanel.Dock="Right" Content="继续卸载" MinWidth="96"
+                                    Style="{StaticResource NeuButtonPrimary}"
+                                    IsDefault="True" Click="BtnContinue_Click" />
+                            <Button DockPanel.Dock="Right" Content="取消" MinWidth="80" Margin="0,0,8,0"
+                                    Style="{StaticResource NeuButton}"
+                                    IsCancel="True" Click="BtnCancel_Click" />
+                        </DockPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
     </Grid>
-</Window>
+</ui:FluentWindow>

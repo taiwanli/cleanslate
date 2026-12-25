@@ -1,15 +1,17 @@
 using System.Windows;
 using CleanSlate.App.Services;
+using FluentWindow = Wpf.Ui.Controls.FluentWindow;
 
 namespace CleanSlate.App;
 
-public partial class UninstallImpactWindow : Window
+public partial class UninstallImpactWindow : FluentWindow
 {
     private readonly UninstallImpact? _impact;
 
     public UninstallImpactWindow(UninstallImpact? impact)
     {
         InitializeComponent();
+        ThemeSwitcher.Apply(WindowRoot, ThemeSwitcher.IsDark);
         _impact = impact;
         if (impact is null)
         {

@@ -1,9 +1,9 @@
 # Sign a CleanSlate update manifest with the offline RSA private key.
 # The private key must never be committed or uploaded to the repository.
 # Usage:
-#   pwsh -File tools/sign-update-manifest.ps1 -Version 0.5.0 `
+#   pwsh -File tools/sign-update-manifest.ps1 -Version 0.6.0 `
 #     -AssetPath dist\CleanSlate-portable-win-x64-<stamp>.zip `
-#     -DownloadUrl https://github.com/taiwanli/cleanslate/releases/download/v0.5.0/<zip name> `
+#     -DownloadUrl https://github.com/taiwanli/cleanslate/releases/download/v0.6.0/<zip name> `
 #     -PrivateKeyPath ..\cleanslate-release-private-key.pem `
 #     -OutputPath dist\update-manifest.json
 param(

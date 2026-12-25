@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- UI / Runtime -->
+    <PackageVersion Include="WPF-UI" Version="4.3.0" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="8.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="8.0.1" />

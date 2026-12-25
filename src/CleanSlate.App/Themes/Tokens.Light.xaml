@@ -1,0 +1,106 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Core palette: preserves CleanSlate's existing brand colors. -->
+    <Color x:Key="BgCanvasColor">#E8EEF5</Color>
+    <Color x:Key="InkPrimaryColor">#0F1C2E</Color>
+    <Color x:Key="InkSecondaryColor">#3D5168</Color>
+    <Color x:Key="AccentColor">#2F9CFF</Color>
+    <Color x:Key="SuccessColor">#18A673</Color>
+    <Color x:Key="WarningColor">#E6A100</Color>
+    <Color x:Key="DangerColor">#E24B4A</Color>
+    <Color x:Key="NeuSurfaceColor">#EDF3F9</Color>
+
+    <LinearGradientBrush x:Key="BgCanvasBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#EEF4FF" Offset="0" />
+        <GradientStop Color="#E8EEF5" Offset="0.55" />
+        <GradientStop Color="#E4EEF8" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- Slightly translucent window canvas so the DWM Acrylic backdrop can show through. -->
+    <LinearGradientBrush x:Key="WindowCanvasBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#DCEEF4FF" Offset="0" />
+        <GradientStop Color="#D9E8EEF5" Offset="0.55" />
+        <GradientStop Color="#D9E4EEF8" Offset="1" />
+    </LinearGradientBrush>
+
+    <SolidColorBrush x:Key="InkPrimaryBrush" Color="#0F1C2E" />
+    <SolidColorBrush x:Key="InkSecondaryBrush" Color="#3D5168" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#2F9CFF" />
+    <SolidColorBrush x:Key="SuccessBrush" Color="#18A673" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#E6A100" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#E24B4A" />
+    <SolidColorBrush x:Key="NeuSurfaceBrush" Color="#EDF3F9" />
+
+    <!-- Ambient light blobs placed behind the glass panels. -->
+    <RadialGradientBrush x:Key="AmbientBlueBrush" Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+        <GradientStop Color="#552F9CFF" Offset="0" />
+        <GradientStop Color="#002F9CFF" Offset="1" />
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="AmbientCyanBrush" Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+        <GradientStop Color="#3D38D6E8" Offset="0" />
+        <GradientStop Color="#0038D6E8" Offset="1" />
+    </RadialGradientBrush>
+    <RadialGradientBrush x:Key="AmbientGreenBrush" Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
+        <GradientStop Color="#2E18A673" Offset="0" />
+        <GradientStop Color="#0018A673" Offset="1" />
+    </RadialGradientBrush>
+
+    <!-- Layered glass surfaces. -->
+    <LinearGradientBrush x:Key="GlassPanelBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#D9FFFFFF" Offset="0" />
+        <GradientStop Color="#8CF4F8FF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassPanelStrongBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#EDFFFFFF" Offset="0" />
+        <GradientStop Color="#B8F4F8FF" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassStrokeBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#CCFFFFFF" Offset="0" />
+        <GradientStop Color="#33FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="GlassStrokeSoftBrush" Color="#66FFFFFF" />
+    <SolidColorBrush x:Key="GlassInsetBrush" Color="#73FFFFFF" />
+    <SolidColorBrush x:Key="GlassRowBrush" Color="#66FFFFFF" />
+    <SolidColorBrush x:Key="GlassRowHoverBrush" Color="#99FFFFFF" />
+    <SolidColorBrush x:Key="GlassConfirmBarBrush" Color="#CCFFFFFF" />
+    <SolidColorBrush x:Key="GlassButtonBrush" Color="#CCFFFFFF" />
+    <SolidColorBrush x:Key="GlassChipBrush" Color="#80FFFFFF" />
+    <SolidColorBrush x:Key="GlassInputBrush" Color="#B3FFFFFF" />
+    <SolidColorBrush x:Key="GlassInputFocusBrush" Color="#F2FFFFFF" />
+    <SolidColorBrush x:Key="DividerBrush" Color="#1F0F1C2E" />
+
+    <!-- Primary / danger action surfaces. -->
+    <LinearGradientBrush x:Key="AccentGradientBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#54B5FF" Offset="0" />
+        <GradientStop Color="#2F9CFF" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="AccentStrokeBrush" Color="#B3FFFFFF" />
+    <SolidColorBrush x:Key="DangerTintBrush" Color="#FCE4E4" />
+    <SolidColorBrush x:Key="DangerTextBrush" Color="#A12626" />
+    <SolidColorBrush x:Key="DangerStrokeBrush" Color="#E9A9A9" />
+
+    <!-- Interaction overlays and focus. -->
+    <SolidColorBrush x:Key="ButtonTopHighlightBrush" Color="#B3FFFFFF" />
+    <SolidColorBrush x:Key="ButtonHoverOverlayBrush" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="ButtonPressedOverlayBrush" Color="#1F0F1C2E" />
+    <SolidColorBrush x:Key="FocusRingBrush" Color="#2F9CFF" />
+    <SolidColorBrush x:Key="ControlStrokeBrush" Color="#303D5168" />
+    <SolidColorBrush x:Key="ControlStrokeHoverBrush" Color="#663D5168" />
+    <SolidColorBrush x:Key="NavSelectedBrush" Color="#CCFFFFFF" />
+    <SolidColorBrush x:Key="NavHoverBrush" Color="#4DFFFFFF" />
+    <SolidColorBrush x:Key="NavIndicatorBrush" Color="#2F9CFF" />
+
+    <!-- Risk / status badges use paired foreground and background tokens. -->
+    <SolidColorBrush x:Key="RiskBadgeDefaultBackgroundBrush" Color="#D9F3E8" />
+    <SolidColorBrush x:Key="RiskBadgeDefaultForegroundBrush" Color="#0C6B4A" />
+    <SolidColorBrush x:Key="RiskBadgeWarnBackgroundBrush" Color="#FFF0C9" />
+    <SolidColorBrush x:Key="RiskBadgeWarnForegroundBrush" Color="#6B4B00" />
+    <SolidColorBrush x:Key="RiskBadgeInfoBackgroundBrush" Color="#E8EEF7" />
+    <SolidColorBrush x:Key="RiskBadgeInfoForegroundBrush" Color="#334155" />
+    <SolidColorBrush x:Key="WarningTintBrush" Color="#FFF4D6" />
+    <SolidColorBrush x:Key="WarningTextBrush" Color="#6B4B00" />
+
+    <!-- Scrollbars (used by custom ScrollViewer templates if present). -->
+    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#470F1C2E" />
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#730F1C2E" />
+</ResourceDictionary>

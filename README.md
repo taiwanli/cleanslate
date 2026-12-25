@@ -16,7 +16,7 @@
 | [docs/test-strategy.md](docs/test-strategy.md) | 测试策略 |
 | [docs/api/](docs/api/) | 数据模型与接口 |
 | [docs/release-checklist.md](docs/release-checklist.md) | 发布与回滚 |
-| [docs/release-engineering.md](docs/release-engineering.md) | v0.4 构建、测试、签名与 UAC 验证流程 |
+| [docs/release-engineering.md](docs/release-engineering.md) | 构建、测试、签名与 UAC 验证流程 |
 
 历史设计稿（会话交付物）：功能与实现范围、UI 设计报告（液态玻璃×新拟态）、开发前准备清单。
 
@@ -56,11 +56,11 @@ dotnet test CleanSlate.sln
 1. **先审后删**：任何删除必须经过审阅列表。  
 2. **红色项永不默认勾选**；系统/凭证/模型/工作区强保护。  
 3. **优先可恢复**（隔离区 / 回收站），永久删除为次级动作。  
-4. **玻璃 UI + 新拟态控件**，风险操作保持高对比。  
+4. **精致液态玻璃 UI**：WPF UI 4.3.0（MIT）提供 FluentWindow 外壳与 Acrylic 背景，内容区使用 CleanSlate 自建玻璃令牌与控件样式，支持亮/暗主题、细圆角滚动条与轻量按钮动效，风险操作保持高对比。  
 
 ## 版本
 
-SemVer：`0.5.0`。详见 [docs/git-ops.md](docs/git-ops.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+SemVer：`0.6.0`。详见 [docs/git-ops.md](docs/git-ops.md) 与 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 发布与质量
 
@@ -72,4 +72,4 @@ SemVer：`0.5.0`。详见 [docs/git-ops.md](docs/git-ops.md) 与 [CHANGELOG.md](
 
 ## 许可
 
-MIT，见 [docs/LICENSE.txt](docs/LICENSE.txt)。
+MIT，见 [docs/LICENSE.txt](docs/LICENSE.txt)。第三方组件：WPF UI 4.3.0（MIT）。

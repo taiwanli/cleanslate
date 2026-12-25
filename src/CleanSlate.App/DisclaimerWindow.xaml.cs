@@ -1,13 +1,16 @@
 using System.Windows;
+using CleanSlate.App.Services;
 using CleanSlate.Safety;
+using FluentWindow = Wpf.Ui.Controls.FluentWindow;
 
 namespace CleanSlate.App;
 
-public partial class DisclaimerWindow : Window
+public partial class DisclaimerWindow : FluentWindow
 {
     public DisclaimerWindow()
     {
         InitializeComponent();
+        ThemeSwitcher.Apply(WindowRoot, ThemeSwitcher.IsDark);
         DisclaimerBody.Text = Disclaimer.ChineseText;
         ChkAgree.Checked += (_, _) => BtnAgree.IsEnabled = true;
         ChkAgree.Unchecked += (_, _) => BtnAgree.IsEnabled = false;
