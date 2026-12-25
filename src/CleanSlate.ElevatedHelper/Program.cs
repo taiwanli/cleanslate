@@ -1,9 +1,12 @@
-﻿using System.Security.Principal;
+﻿using System.IO.Pipes;
 using System.Security.AccessControl;
-using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CleanSlate.Core;
+using CleanSlate.Safety;
 
 namespace CleanSlate.ElevatedHelper;
 
@@ -18,6 +21,18 @@ public static class HelperProtocol
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         WriteIndented = false,
     };
+
+    /// <summary>Per-session pipe name derived from the token so concurrent helpers do not collide.</summary>
+    public static string GetPipeName(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return PipeName;
+        }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        return PipeName + "." + Convert.ToHexString(hash, 0, 8);
+    }
 }
 
 public sealed record HelperRequest(
@@ -41,6 +56,9 @@ public sealed record HelperResponse(
 /// </summary>
 public static class ElevatedHelperProgram
 {
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan IoTimeout = TimeSpan.FromSeconds(15);
+
     public static int Main(string[] args)
     {
         for (var i = 0; i < args.Length - 1; i++)
@@ -56,6 +74,8 @@ public static class ElevatedHelperProgram
 
     public static int Run(string[] args)
     {
+        var expectedToken = Environment.GetEnvironmentVariable("CLEANSLATE_HELPER_TOKEN");
+
         // Issue 008: ACL the pipe so only the current user can connect.
         var pipeSecurity = new PipeSecurity();
         var current = WindowsIdentity.GetCurrent().User;
@@ -69,8 +89,9 @@ public static class ElevatedHelperProgram
             PipeAccessRights.FullControl,
             AccessControlType.Deny));
 
+        var pipeName = HelperProtocol.GetPipeName(expectedToken);
         using var server = NamedPipeServerStreamAcl.Create(
-            HelperProtocol.PipeName,
+            pipeName,
             PipeDirection.InOut,
             1,
             PipeTransmissionMode.Byte,
@@ -79,12 +100,30 @@ public static class ElevatedHelperProgram
             0,
             pipeSecurity);
 
-        server.WaitForConnection();
+        try
+        {
+            using var connectCts = new CancellationTokenSource(ConnectTimeout);
+            server.WaitForConnectionAsync(connectCts.Token).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+            return 1;
+        }
 
         using var reader = new StreamReader(server, Encoding.UTF8, leaveOpen: true);
         using var writer = new StreamWriter(server, Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
 
-        var line = reader.ReadLine();
+        string? line;
+        try
+        {
+            using var readCts = new CancellationTokenSource(IoTimeout);
+            line = reader.ReadLineAsync(readCts.Token).AsTask().GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+            return 1;
+        }
+
         if (string.IsNullOrWhiteSpace(line))
         {
             writer.WriteLine(JsonSerializer.Serialize(new HelperResponse(false, "?", "E_EMPTY", "No request", null), HelperProtocol.Json));
@@ -108,12 +147,12 @@ public static class ElevatedHelperProgram
             return 1;
         }
 
-        var response = Execute(request);
+        var response = Execute(request, expectedToken);
         writer.WriteLine(JsonSerializer.Serialize(response, HelperProtocol.Json));
         return response.Ok ? 0 : 2;
     }
 
-    private static HelperResponse Execute(HelperRequest request)
+    public static HelperResponse Execute(HelperRequest request, string? expectedToken)
     {
         if (!IsElevated())
         {
@@ -125,20 +164,18 @@ public static class ElevatedHelperProgram
             return new HelperResponse(false, request.RequestId, "E_VERSION", "Unsupported protocol version.", null);
         }
 
-        // Token is a simple shared secret from the client session; reject empty.
-        var expected = Environment.GetEnvironmentVariable("CLEANSLATE_HELPER_TOKEN");
-        if (string.IsNullOrWhiteSpace(request.Token))
+        // Issue 008: fail closed. Both the issued token and the presented token must be present and equal.
+        if (!TokenUtil.IsTokenValid(request.Token, expectedToken))
         {
-            return new HelperResponse(false, request.RequestId, "E_TOKEN", "Missing token.", null);
+            return new HelperResponse(false, request.RequestId, "E_TOKEN_INVALID", "Missing or invalid token.", null);
         }
 
-        // Issue 008: token must match the value issued to this helper instance (not merely non-empty).
-        if (!string.IsNullOrWhiteSpace(expected) &&
-             TokenUtil.CryptographicEquals(request.Token, expected))
-        {
-            return new HelperResponse(false, request.RequestId, "E_TOKEN_INVALID", "Token mismatch.", null);
-        }
+        return ExecuteCore(request);
+    }
 
+    /// <summary>Action dispatcher shared by the elevated pipe server and the in-process elevated client.</summary>
+    public static HelperResponse ExecuteCore(HelperRequest request)
+    {
         try
         {
             return request.Action switch
@@ -187,6 +224,18 @@ public static class ElevatedHelperProgram
             return new HelperResponse(false, request.RequestId, "E_PATH_PROTECTED", "Path is protected.", path);
         }
 
+        try
+        {
+            if (new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return new HelperResponse(false, request.RequestId, "E_PATH_PROTECTED", "Refusing to delete a reparse point.", path);
+            }
+        }
+        catch (Exception ex)
+        {
+            return new HelperResponse(false, request.RequestId, "E_FAIL", ex.Message, ex.GetType().Name);
+        }
+
         Directory.Delete(path, recursive: true);
         return new HelperResponse(true, request.RequestId, null, "Folder deleted.", path);
     }
@@ -204,10 +253,28 @@ public static class ElevatedHelperProgram
             return new HelperResponse(false, request.RequestId, "E_KEY_PROTECTED", "Registry key is protected.", keyPath);
         }
 
-        using var key = OpenWritableKey(keyPath, delete: true);
-        return key is null
-            ? new HelperResponse(false, request.RequestId, "E_NOT_FOUND", "Key not found.", keyPath)
-            : new HelperResponse(true, request.RequestId, null, "Key deleted.", keyPath);
+        var normalized = RegistryPathGuard.Normalize(keyPath);
+        if (!RegistryPathGuard.TrySplitHive(normalized, out var hive, out var subKey))
+        {
+            return new HelperResponse(false, request.RequestId, "E_KEY", "Invalid key path.", keyPath);
+        }
+
+        var root = ResolveHive(hive);
+        if (root is null)
+        {
+            return new HelperResponse(false, request.RequestId, "E_HIVE", "Unsupported registry hive.", keyPath);
+        }
+
+        using (var existing = root.OpenSubKey(subKey))
+        {
+            if (existing is null)
+            {
+                return new HelperResponse(false, request.RequestId, "E_NOT_FOUND", "Key not found.", keyPath);
+            }
+        }
+
+        root.DeleteSubKeyTree(subKey, throwOnMissingSubKey: false);
+        return new HelperResponse(true, request.RequestId, null, "Key deleted.", keyPath);
     }
 
     private static HelperResponse DeleteRegistryValue(HelperRequest request)
@@ -223,48 +290,42 @@ public static class ElevatedHelperProgram
             return new HelperResponse(false, request.RequestId, "E_KEY_PROTECTED", "Registry key is protected.", keyPath);
         }
 
-        using var key = OpenWritableKey(keyPath, delete: false);
+        var normalized = RegistryPathGuard.Normalize(keyPath);
+        if (!RegistryPathGuard.TrySplitHive(normalized, out var hive, out var subKey))
+        {
+            return new HelperResponse(false, request.RequestId, "E_KEY", "Invalid key path.", keyPath);
+        }
+
+        var root = ResolveHive(hive);
+        if (root is null)
+        {
+            return new HelperResponse(false, request.RequestId, "E_HIVE", "Unsupported registry hive.", keyPath);
+        }
+
+        using var key = root.OpenSubKey(subKey, writable: true);
         if (key is null)
         {
             return new HelperResponse(false, request.RequestId, "E_NOT_FOUND", "Key not found.", keyPath);
         }
 
-        key.DeleteValue(request.ValueName, throwOnMissingValue: false);
+        try
+        {
+            key.DeleteValue(request.ValueName, throwOnMissingValue: true);
+        }
+        catch (ArgumentException)
+        {
+            return new HelperResponse(false, request.RequestId, "E_NOT_FOUND", "Value not found.", $"{keyPath}\\{request.ValueName}");
+        }
+
         return new HelperResponse(true, request.RequestId, null, "Value deleted.", $"{keyPath}\\{request.ValueName}");
     }
 
-    private static Microsoft.Win32.RegistryKey? OpenWritableKey(string keyPath, bool delete)
+    private static Microsoft.Win32.RegistryKey? ResolveHive(string hive) => hive switch
     {
-        var (hive, subKey) = SplitHive(keyPath);
-        var root = hive switch
-        {
-            "HKLM" or "HKEY_LOCAL_MACHINE" => Microsoft.Win32.Registry.LocalMachine,
-            "HKCU" or "HKEY_CURRENT_USER" => Microsoft.Win32.Registry.CurrentUser,
-            _ => null,
-        };
-
-        if (root is null || string.IsNullOrEmpty(subKey))
-        {
-            return null;
-        }
-
-        if (delete)
-        {
-            root.DeleteSubKeyTree(subKey, throwOnMissingSubKey: false);
-            return null;
-        }
-
-        return root.OpenSubKey(subKey, writable: true);
-    }
-
-    private static (string Hive, string SubKey) SplitHive(string keyPath)
-    {
-        var normalized = keyPath.Replace('/', '\\').Trim();
-        var idx = normalized.IndexOf('\\');
-        return idx <= 0
-            ? (normalized, string.Empty)
-            : (normalized[..idx], normalized[(idx + 1)..]);
-    }
+        "HKLM" => Microsoft.Win32.Registry.LocalMachine,
+        "HKCU" => Microsoft.Win32.Registry.CurrentUser,
+        _ => null,
+    };
 
     private static bool IsElevated()
     {
@@ -277,75 +338,78 @@ public static class ElevatedHelperProgram
 /// <summary>Hard safety rails for elevated deletion.</summary>
 public static class SafetyGate
 {
-    public static bool CanDeletePath(string path)
+    private static readonly PathSafetyPolicy Policy = new();
+
+    public static bool CanDeletePath(string? path)
     {
-        var p = path.Replace('/', '\\').Trim();
-        if (p.Length < 4)
+        if (string.IsNullOrWhiteSpace(path))
         {
             return false;
         }
 
-        var protectedPrefixes = new[]
+        try
         {
-            @"C:\Windows\",
-            @"C:\Program Files\WindowsApps\",
-            @"C:\$Recycle.Bin\",
-            @"C:\$WinREAgent\",
-            @"C:\Recovery\",
-            @"C:\System Volume Information\",
-            @"C:\ProgramData\Microsoft\",
-        };
+            var trimmed = path.Trim();
+            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal))
+            {
+                return false; // no UNC / device paths in elevated helper
+            }
 
-        foreach (var prefix in protectedPrefixes)
-        {
-            if (p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            if (!Path.IsPathFullyQualified(trimmed))
             {
                 return false;
             }
-        }
 
-        return true;
+            var full = Path.GetFullPath(trimmed);
+            if (full.StartsWith(@"\\?\", StringComparison.Ordinal))
+            {
+                full = full[4..];
+            }
+
+            if (full.StartsWith(@"C:\ProgramData\Microsoft\", StringComparison.OrdinalIgnoreCase)
+                || full.Equals(@"C:\ProgramData\Microsoft", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return Policy.IsDeletionAllowed(full);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
-    public static bool CanDeleteRegistry(string keyPath)
+    public static bool CanDeleteRegistry(string? keyPath)
     {
-        var k = keyPath.Replace('/', '\\').Trim();
-        string[] blocked =
-        [
-            @"HKLM\SYSTEM",
-            @"HKLM\SOFTWARE\Microsoft\Windows NT",
-            @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
-            @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
-            @"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
-            @"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
-            @"HKLM\SOFTWARE\Microsoft\Windows Defender",
-        ];
-
-        foreach (var b in blocked)
+        if (string.IsNullOrWhiteSpace(keyPath))
         {
-            if (k.StartsWith(b, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+            return false;
         }
 
-        // Only allow cleanup under Software trees or known Uninstall paths
-        var allowed =
-            k.Contains(@"\Software\", StringComparison.OrdinalIgnoreCase)
-            || k.Contains(@"\Uninstall\", StringComparison.OrdinalIgnoreCase)
-            || k.Contains(@"\CLSID\", StringComparison.OrdinalIgnoreCase)
-            || k.Contains(@"\Wow6432Node\", StringComparison.OrdinalIgnoreCase);
-
-        return allowed;
+        return !RegistryPathGuard.IsProtected(keyPath);
     }
 }
 
-internal static class TokenUtil
+public static class TokenUtil
 {
+    /// <summary>Fail-closed shared-secret comparison.</summary>
+    public static bool IsTokenValid(string? provided, string? expected)
+    {
+        if (string.IsNullOrWhiteSpace(provided) || string.IsNullOrWhiteSpace(expected))
+        {
+            return false;
+        }
+
+        var a = Encoding.UTF8.GetBytes(provided);
+        var b = Encoding.UTF8.GetBytes(expected);
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+    }
+
     public static bool CryptographicEquals(string a, string b)
     {
-        var ba = System.Text.Encoding.UTF8.GetBytes(a);
-        var bb = System.Text.Encoding.UTF8.GetBytes(b);
-        return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(ba, bb);
+        var ba = Encoding.UTF8.GetBytes(a);
+        var bb = Encoding.UTF8.GetBytes(b);
+        return ba.Length == bb.Length && CryptographicOperations.FixedTimeEquals(ba, bb);
     }
 }

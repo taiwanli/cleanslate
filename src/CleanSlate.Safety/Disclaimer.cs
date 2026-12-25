@@ -38,7 +38,7 @@ public static class Disclaimer
         若您不同意上述任何条款，请选择「不同意，退出」。
         """;
 
-    /// <summary>Returns true if disclaimer was previously accepted on this machine.</summary>
+    /// <summary>Returns true if the current disclaimer version was accepted on this machine.</summary>
     public static bool IsAccepted(string settingsPath)
     {
         try
@@ -48,9 +48,18 @@ public static class Disclaimer
                 return false;
             }
 
-            var text = File.ReadAllText(settingsPath);
-            return text.Contains("\"disclaimerAccepted\":true", StringComparison.OrdinalIgnoreCase)
-                   || text.Contains("\"disclaimerAccepted\": true", StringComparison.OrdinalIgnoreCase);
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(settingsPath));
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            var accepted = doc.RootElement.TryGetProperty("disclaimerAccepted", out var acceptedElement)
+                && acceptedElement.ValueKind == System.Text.Json.JsonValueKind.True;
+            var versionOk = doc.RootElement.TryGetProperty("disclaimerVersion", out var versionElement)
+                && versionElement.ValueKind == System.Text.Json.JsonValueKind.String
+                && string.Equals(versionElement.GetString(), Version, StringComparison.Ordinal);
+            return accepted && versionOk;
         }
         catch
         {
@@ -60,19 +69,22 @@ public static class Disclaimer
 
     public static void MarkAccepted(string settingsPath)
     {
-        var dir = Path.GetDirectoryName(settingsPath);
+        var fullPath = Path.GetFullPath(settingsPath);
+        var dir = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrWhiteSpace(dir))
         {
             Directory.CreateDirectory(dir);
         }
 
-        File.WriteAllText(settingsPath, $$"""
+        var tempPath = fullPath + ".tmp";
+        File.WriteAllText(tempPath, $$"""
             {
               "disclaimerAccepted": true,
               "disclaimerVersion": "{{Version}}",
               "acceptedUtc": "{{DateTime.UtcNow:o}}"
             }
             """);
+        File.Move(tempPath, fullPath, overwrite: true);
     }
 
     public static string DefaultSettingsPath() =>

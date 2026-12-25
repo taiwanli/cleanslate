@@ -13,14 +13,19 @@ public sealed class HistoryStore : IDisposable
 
     public HistoryStore(string? dbPath = null)
     {
-        _dbPath = dbPath ?? Path.Combine(
+        _dbPath = Path.GetFullPath(dbPath ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CleanSlate",
             "data",
-            "history.db");
+            "history.db"));
 
-        Directory.CreateDirectory(Path.GetDirectoryName(_dbPath)!);
-        _connection = new SqliteConnection($"Data Source={_dbPath};Pooling=False");
+        var dbDir = Path.GetDirectoryName(_dbPath);
+        if (!string.IsNullOrEmpty(dbDir))
+        {
+            Directory.CreateDirectory(dbDir);
+        }
+
+        _connection = new SqliteConnection($"Data Source={_dbPath};Pooling=False;Default Timeout=5");
         _connection.Open();
         EnsureSchema();
     }

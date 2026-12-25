@@ -26,6 +26,11 @@ public sealed class QuarantineRestorer
 
     public QuarantineRestoreSummary RestoreJob(string jobId)
     {
+        if (!QuarantineService.IsValidJobId(jobId))
+        {
+            return new QuarantineRestoreSummary(0, 1, ["Invalid job id: " + jobId]);
+        }
+
         var root = _quarantine.Root;
         var jobDir = Path.Combine(root, jobId);
         if (!Directory.Exists(jobDir))
@@ -35,10 +40,10 @@ public sealed class QuarantineRestorer
 
         int restored = 0, failed = 0;
         var errors = new List<string>();
+        var metaFiles = Directory.EnumerateFiles(jobDir, "meta.json", SearchOption.AllDirectories).ToList();
 
-        foreach (var dir in Directory.EnumerateDirectories(jobDir, "*", SearchOption.AllDirectories))
+        foreach (var meta in metaFiles)
         {
-            var meta = Path.Combine(dir, "meta.json");
             if (!File.Exists(meta))
             {
                 continue;
@@ -49,6 +54,8 @@ public sealed class QuarantineRestorer
                 var record = JsonSerializer.Deserialize<QuarantineRecord>(File.ReadAllText(meta));
                 if (record is null)
                 {
+                    failed++;
+                    errors.Add("Invalid metadata: " + meta);
                     continue;
                 }
 
@@ -66,30 +73,14 @@ public sealed class QuarantineRestorer
                 }
                 else if (Directory.Exists(record.QuarantinePath))
                 {
-                    try
+                    if (_quarantine.RestoreFolder(record))
                     {
-                        var dest = record.SourcePath;
-                        if (!Directory.Exists(dest))
-                        {
-                            var parent = Path.GetDirectoryName(dest);
-                            if (!string.IsNullOrEmpty(parent))
-                            {
-                                Directory.CreateDirectory(parent);
-                            }
-
-                            Directory.Move(record.QuarantinePath, dest);
-                            restored++;
-                        }
-                        else
-                        {
-                            failed++;
-                            errors.Add(dest + " already exists");
-                        }
+                        restored++;
                     }
-                    catch (Exception ex)
+                    else
                     {
                         failed++;
-                        errors.Add(ex.Message);
+                        errors.Add(record.SourcePath + " (restore failed or destination exists)");
                     }
                 }
                 else
@@ -105,6 +96,7 @@ public sealed class QuarantineRestorer
             }
         }
 
+        TryRemoveEmptyTree(jobDir);
         return new QuarantineRestoreSummary(restored, failed, errors);
     }
 
@@ -116,10 +108,41 @@ public sealed class QuarantineRestorer
         }
 
         return Directory.GetDirectories(_quarantine.Root)
-            .Select(Path.GetFileName)
+            .Select(d => Path.GetFileName(d))
             .Where(n => n is not null)
             .Select(n => n!)
+            .OrderByDescending(n => Directory.GetLastWriteTimeUtc(Path.Combine(_quarantine.Root, n)))
+            .ThenByDescending(n => n, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static void TryRemoveEmptyTree(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir))
+            {
+                return;
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(dir, "*", SearchOption.AllDirectories)
+                         .OrderByDescending(d => d.Length))
+            {
+                if (!Directory.EnumerateFileSystemEntries(sub).Any())
+                {
+                    Directory.Delete(sub);
+                }
+            }
+
+            if (!Directory.EnumerateFileSystemEntries(dir).Any())
+            {
+                Directory.Delete(dir);
+            }
+        }
+        catch
+        {
+            // best effort cleanup
+        }
     }
 }
 

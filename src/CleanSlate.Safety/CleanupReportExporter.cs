@@ -20,7 +20,7 @@ public sealed class CleanupReportExporter
     public string ExportJson(CleanupReport report, string outputDirectory)
     {
         Directory.CreateDirectory(outputDirectory);
-        var path = Path.Combine(outputDirectory, $"cleanup-report-{report.JobId}.json");
+        var path = Path.Combine(outputDirectory, $"cleanup-report-{SafeFileStem(report.JobId)}.json");
         File.WriteAllText(path, JsonSerializer.Serialize(report, JsonOptions), Encoding.UTF8);
         return path;
     }
@@ -28,9 +28,35 @@ public sealed class CleanupReportExporter
     public string ExportHtml(CleanupReport report, string outputDirectory)
     {
         Directory.CreateDirectory(outputDirectory);
-        var path = Path.Combine(outputDirectory, $"cleanup-report-{report.JobId}.html");
+        var path = Path.Combine(outputDirectory, $"cleanup-report-{SafeFileStem(report.JobId)}.html");
         File.WriteAllText(path, BuildHtml(report), Encoding.UTF8);
         return path;
+    }
+
+    internal static string SafeFileStem(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "job";
+        }
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = value.Trim()
+            .Select(c => invalid.Contains(c) || c is '/' or '\\' ? '_' : c)
+            .ToArray();
+        var stem = new string(chars);
+        while (stem.Contains("..", StringComparison.Ordinal))
+        {
+            stem = stem.Replace("..", "_", StringComparison.Ordinal);
+        }
+
+        stem = stem.Trim('.', ' ');
+        if (stem.Length > 80)
+        {
+            stem = stem[..80];
+        }
+
+        return string.IsNullOrWhiteSpace(stem) ? "job" : stem;
     }
 
     private static string BuildHtml(CleanupReport report)

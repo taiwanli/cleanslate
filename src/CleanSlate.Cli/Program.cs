@@ -68,7 +68,7 @@ public static class Program
         Console.WriteLine("""
             CleanSlate CLI
               list [--json] [--hidden]
-              uninstall --name <name> [--silent] [--yes]
+              uninstall --name <name> [--silent] [--yes] [--kill-processes]
               clean-leftovers --name <name> [--yes]
               orphans [--json]
               export-report --out <dir>
@@ -134,12 +134,31 @@ public static class Program
         }
 
         var inv = new CompositeSoftwareInventory();
-        var target = inv.Scan(true, true).FirstOrDefault(s =>
-            s.DisplayName.Contains(name, StringComparison.OrdinalIgnoreCase));
+        var all = inv.Scan(true, true);
+        // Prefer an exact display name; otherwise require a single unambiguous substring match.
+        var target = all.FirstOrDefault(s => s.DisplayName.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (target is null)
+        {
+            var matches = all.Where(s => s.DisplayName.Contains(name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count > 1)
+            {
+                Console.Error.WriteLine("E_AMBIGUOUS: matches " + string.Join(", ", matches.Take(5).Select(m => m.DisplayName)));
+                return 4;
+            }
+
+            target = matches.FirstOrDefault();
+        }
+
         if (target is null)
         {
             Console.Error.WriteLine("E_NOT_FOUND: software not found");
             return 4;
+        }
+
+        if (!policy.IsSoftwareAllowed(target.DisplayName))
+        {
+            Console.Error.WriteLine("E_POLICY: software blocked by policy");
+            return 3;
         }
 
         if (target.IsSystem)
@@ -155,8 +174,10 @@ public static class Program
         }
 
         var executor = new UninstallExecutor();
-        var cmd = UninstallCommandParser.Parse(target.UninstallString, installLocation: target.InstallLocation);
-        if (!string.IsNullOrWhiteSpace(target.InstallLocation))
+        var cmd = UninstallCommandParser.Parse(target.UninstallString, target.QuietUninstallString, target.InstallLocation);
+
+        // Process termination is opt-in; never kill related processes without an explicit flag.
+        if (opts.ContainsKey("kill-processes") && !string.IsNullOrWhiteSpace(target.InstallLocation))
         {
             executor.TerminateRelatedProcesses([target.DisplayName], target.InstallLocation);
         }
@@ -208,6 +229,7 @@ public static class Program
         var quarantine = new QuarantineService();
         var policyEngine = new PathSafetyPolicy();
         int ok = 0, skip = 0;
+        var jobId = "cli-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N")[..6];
 
         foreach (var item in items)
         {
@@ -219,7 +241,7 @@ public static class Program
 
             if (item.Kind == LeftoverKind.File && File.Exists(item.PathOrKey))
             {
-                var r = quarantine.QuarantineFile(item.PathOrKey, "cli-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), item.MatchReason);
+                var r = quarantine.QuarantineFile(item.PathOrKey, jobId, item.MatchReason);
                 if (r.Success)
                 {
                     ok++;
@@ -231,14 +253,13 @@ public static class Program
             }
             else if (item.Kind == LeftoverKind.Folder && Directory.Exists(item.PathOrKey))
             {
-                var dest = Path.Combine(quarantine.Root, "cli-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), Path.GetFileName(item.PathOrKey));
-                try
+                // Always go through QuarantineService so metadata, cross-volume copy and rollback are consistent.
+                var r = quarantine.QuarantineFolder(item.PathOrKey, jobId, item.MatchReason);
+                if (r.Success)
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                    Directory.Move(item.PathOrKey, dest);
                     ok++;
                 }
-                catch
+                else
                 {
                     skip++;
                 }

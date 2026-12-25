@@ -157,7 +157,9 @@ public sealed class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusText = "Scan failed: " + ex.Message;
+#if DEBUG
             LoadDemoData();
+#endif
         }
     }
 
@@ -214,6 +216,19 @@ public sealed class MainViewModel : ObservableObject
             StatusText = "Scanning history residuals...";
             foreach (var orphan in _workflow.ScanOrphans())
             {
+                var kind = orphan.Kind == OrphanKind.BrokenUninstallEntry
+                    ? LeftoverKind.Registry
+                    : LeftoverKind.Folder;
+                var leftover = new LeftoverItem(
+                    Id: orphan.Id,
+                    Kind: kind,
+                    PathOrKey: orphan.Location,
+                    MatchReason: orphan.MatchReason,
+                    Confidence: orphan.Confidence,
+                    Risk: orphan.Risk,
+                    DefaultSelected: orphan.DefaultSelected,
+                    Recoverable: kind == LeftoverKind.Registry ? Recoverability.None : Recoverability.Quarantine);
+
                 ReviewItems.Add(new ReviewItemViewModel
                 {
                     PathOrKey = orphan.Location,
@@ -225,6 +240,7 @@ public sealed class MainViewModel : ObservableObject
                     RecoverableText = orphan.Risk == RiskLevel.Protected ? "Protected" : "Quarantine",
                     DefaultSelected = orphan.DefaultSelected,
                     IsSelected = orphan.DefaultSelected,
+                    Item = leftover,
                 });
             }
             StatusText = $"Found {ReviewItems.Count} history residuals";
@@ -239,14 +255,17 @@ public sealed class MainViewModel : ObservableObject
         catch { return Array.Empty<RelatedProcess>(); }
     }
 
-    public string RunUninstallWithProcessConfirm(SoftwareItemViewModel item, IReadOnlyList<RelatedProcess> toClose)
+    public string RunUninstallWithProcessConfirm(SoftwareItemViewModel item, IReadOnlyList<RelatedProcess> toClose) =>
+        RunUninstallWithProcessConfirmAsync(item, toClose).GetAwaiter().GetResult();
+
+    public async Task<string> RunUninstallWithProcessConfirmAsync(SoftwareItemViewModel item, IReadOnlyList<RelatedProcess> toClose)
     {
         if (_useDemoData || item.Entry is null) return "Demo: would uninstall " + item.DisplayName;
         if (item.IsSystem) return "System component is protected";
         try
         {
             StatusText = "Uninstalling " + item.DisplayName + "...";
-            var result = _workflow.Uninstall(item.Entry, silent: false, elevate: true, processesToClose: toClose);
+            var result = await _workflow.UninstallAsync(item.Entry, silent: false, elevate: true, processesToClose: toClose).ConfigureAwait(true);
             var msg = result.Success ? "Uninstalled: " + item.DisplayName : "Uninstall failed: " + result.ErrorMessage;
             StatusText = msg;
             return msg;
@@ -333,13 +352,21 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             var items = selected.Select(r => r.Item).Where(i => i is not null).Select(i => i!).ToList();
-            if (items.Count == 0) { StatusText = "Selected items need elevated helper"; return StatusText; }
-            var summary = _workflow.Clean(items, "job-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"));
-            StatusText = $"Clean done: quarantined={summary.Quarantined} skipped={summary.Skipped} failed={summary.Failed}";
+            if (items.Count == 0) { StatusText = "Selected items have no cleanup metadata"; return StatusText; }
+            if (items.Count < selected.Count)
+            {
+                StatusText = $"Skipped {selected.Count - items.Count} item(s) without cleanup metadata";
+            }
+            var summary = _workflow.Clean(items, NewJobId("job"));
+            var suffix = StatusText.StartsWith("Skipped ", StringComparison.Ordinal) ? StatusText + "; " : string.Empty;
+            StatusText = $"{suffix}Clean done: quarantined={summary.Quarantined} skipped={summary.Skipped} failed={summary.Failed}";
             return StatusText;
         }
         catch (Exception ex) { StatusText = "Clean failed: " + ex.Message; return StatusText; }
     }
+
+    private static string NewJobId(string prefix) =>
+        prefix + "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N")[..6];
 
     public string ExportLastReport()
     {
@@ -398,11 +425,11 @@ public sealed class MainViewModel : ObservableObject
         catch (Exception ex) { StatusText = "Force plan failed: " + ex.Message; return StatusText; }
     }
 
-    public string ExecuteForceRemoval(CleanSlate.Uninstall.ForceRemovalPlan plan)
+    public string ExecuteForceRemoval(CleanSlate.Uninstall.ForceRemovalPlan plan, IEnumerable<string>? selectedPaths = null)
     {
         try
         {
-            var result = _workflow.ExecuteForceRemoval(plan, "force-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"));
+            var result = _workflow.ExecuteForceRemoval(plan, NewJobId("force"), selectedPaths);
             StatusText = $"Force: removed={result.Removed} skipped={result.Skipped} failed={result.Failed}";
             return StatusText;
         }
@@ -525,8 +552,24 @@ public sealed class MainViewModel : ObservableObject
     {
         LoadAgentRulesIfEmpty();
         ReviewItems.Clear();
-        foreach (var a in AgentLayers.Where(x => x.Expanded && !string.IsNullOrEmpty(x.TargetPath)))
+        foreach (var a in AgentLayers.Where(x => x.Expanded && !string.IsNullOrEmpty(x.TargetPath) && x.Item is not null))
         {
+            if (AgentLayerClassifier.IsCredentialOrModel(a.LayerName) || a.RiskLevel == "Protected")
+            {
+                continue;
+            }
+
+            var layerItem = a.Item!;
+            var selected = layerItem.DefaultSelected && layerItem.Risk == RiskLevel.Low;
+            var leftover = new LeftoverItem(
+                Id: "agent:" + a.TargetPath,
+                Kind: Directory.Exists(a.TargetPath) ? LeftoverKind.Folder : LeftoverKind.File,
+                PathOrKey: a.TargetPath,
+                MatchReason: a.Notes ?? a.DisplayName,
+                Confidence: 80,
+                Risk: layerItem.Risk,
+                DefaultSelected: selected,
+                Recoverable: Recoverability.Quarantine);
             ReviewItems.Add(new ReviewItemViewModel
             {
                 PathOrKey = a.TargetPath,
@@ -536,11 +579,12 @@ public sealed class MainViewModel : ObservableObject
                 RiskLevel = a.RiskLevel ?? "Medium",
                 RiskText = a.RiskText,
                 RecoverableText = "隔离区",
-                DefaultSelected = a.LayerName is "L1Cache" or "L2Session",
-                IsSelected = a.LayerName is "L1Cache" or "L2Session",
+                DefaultSelected = selected,
+                IsSelected = selected,
+                Item = leftover,
             });
         }
-        StatusText = "已加载 Agent 清理项 " + ReviewItems.Count + " 条（L1/L2 默认推荐）";
+        StatusText = "已加载 Agent 清理项 " + ReviewItems.Count + " 条（低风险项默认推荐）";
     }
 
     public string RunAgentCleanup()
@@ -550,7 +594,7 @@ public sealed class MainViewModel : ObservableObject
         if (_useDemoData) { StatusText = $"Demo: agent clean {selected.Count}"; return StatusText; }
         try
         {
-            var result = _workflow.CleanAgentLayers(selected, "agent-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"));
+            var result = _workflow.CleanAgentLayers(selected, NewJobId("agent"));
             StatusText = $"Agent clean: processed={result.Processed} deleted={result.Deleted} skipped={result.Skipped}";
             return StatusText;
         }

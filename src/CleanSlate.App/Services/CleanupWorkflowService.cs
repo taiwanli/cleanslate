@@ -35,7 +35,10 @@ public sealed class CleanupWorkflowService
     private readonly PolicyWhitelist _policy = PolicyWhitelist.Load();
     private readonly RulePackUpdater _ruleUpdater = new();
     private RulePackWatcher? _ruleWatcher;
+    private string? _ruleWatcherPath;
     private InstallSnapshot? _monitorBefore;
+
+    public event Action<AgentRuleLoadResult>? AgentRulesReloaded;
 
     public UndoLogService UndoLog => _undoLog;
 
@@ -79,13 +82,8 @@ public sealed class CleanupWorkflowService
     [SupportedOSPlatform("windows")]
     public IReadOnlyList<StartupItem> StartupFor(SoftwareEntry entry)
     {
-        var hints = new List<string> { entry.DisplayName };
-        if (!string.IsNullOrWhiteSpace(entry.Publisher))
-        {
-            hints.Add(entry.Publisher!);
-        }
-
-        return new StartupItemInventory().ForSoftware(hints);
+        // Use only the product display name; publisher hints match unrelated products from the same vendor.
+        return new StartupItemInventory().ForSoftware([entry.DisplayName]);
     }
 
     /// <summary>List processes that would be closed (issue 006) — never auto-kill.</summary>
@@ -97,8 +95,24 @@ public sealed class CleanupWorkflowService
 
     public UninstallResult Uninstall(SoftwareEntry entry, bool silent = true, bool elevate = true, IEnumerable<RelatedProcess>? processesToClose = null)
     {
+        var start = DateTime.UtcNow;
+        if (entry.IsSystem)
+        {
+            return new UninstallResult(false, -1, UninstallKind.Unknown, "E_PROTECTED", silent, DateTime.UtcNow - start);
+        }
+
+        if (!_policy.IsSoftwareAllowed(entry.DisplayName))
+        {
+            return new UninstallResult(false, -1, UninstallKind.Unknown, "E_POLICY_DENIED", silent, DateTime.UtcNow - start);
+        }
+
+        var command = UninstallCommandParser.FromSoftwareEntry(entry);
+        if (command is null)
+        {
+            return new UninstallResult(false, -1, UninstallKind.Unknown, "E_NO_UNINSTALL", silent, DateTime.UtcNow - start);
+        }
+
         var executor = new UninstallExecutor();
-        var command = UninstallCommandParser.Parse(entry.UninstallString, installLocation: entry.InstallLocation);
 
         // Issue 006: only terminate processes the user explicitly approved
         if (processesToClose is not null)
@@ -107,6 +121,40 @@ public sealed class CleanupWorkflowService
         }
 
         return executor.ExecuteAsync(command, silent, elevate).GetAwaiter().GetResult();
+    }
+
+    /// <summary>Async uninstall entry point that does not block the UI thread.</summary>
+    public async Task<UninstallResult> UninstallAsync(
+        SoftwareEntry entry,
+        bool silent = true,
+        bool elevate = true,
+        IEnumerable<RelatedProcess>? processesToClose = null,
+        CancellationToken ct = default)
+    {
+        var start = DateTime.UtcNow;
+        if (entry.IsSystem)
+        {
+            return new UninstallResult(false, -1, UninstallKind.Unknown, "E_PROTECTED", silent, DateTime.UtcNow - start);
+        }
+
+        if (!_policy.IsSoftwareAllowed(entry.DisplayName))
+        {
+            return new UninstallResult(false, -1, UninstallKind.Unknown, "E_POLICY_DENIED", silent, DateTime.UtcNow - start);
+        }
+
+        var command = UninstallCommandParser.FromSoftwareEntry(entry);
+        if (command is null)
+        {
+            return new UninstallResult(false, -1, UninstallKind.Unknown, "E_NO_UNINSTALL", silent, DateTime.UtcNow - start);
+        }
+
+        var executor = new UninstallExecutor();
+        if (processesToClose is not null)
+        {
+            executor.TerminateProcesses(processesToClose);
+        }
+
+        return await executor.ExecuteAsync(command, silent, elevate, ct).ConfigureAwait(false);
     }
 
     public Task<BatchUninstallSummary> BatchUninstallAsync(IReadOnlyList<SoftwareEntry> targets, bool silent = true, CancellationToken ct = default) =>
@@ -119,13 +167,10 @@ public sealed class CleanupWorkflowService
         var regScanner = new RegistryLeftoverScanner();
         var comScanner = new ComFirewallEnvScanner();
 
-        var hints = new List<string> { entry.DisplayName };
-        if (!string.IsNullOrWhiteSpace(entry.Publisher))
-        {
-            hints.Add(entry.Publisher);
-        }
-
-        var distinct = hints.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // Only the product display name is used as a hint; publisher names are too broad and match unrelated products.
+        var distinct = string.IsNullOrWhiteSpace(entry.DisplayName)
+            ? []
+            : new List<string> { entry.DisplayName.Trim() };
 
         var items = new List<LeftoverItem>();
         items.AddRange(fsScanner.ScanDirectories(DefaultScanRoots(), distinct));
@@ -150,11 +195,13 @@ public sealed class CleanupWorkflowService
 
         foreach (var item in items)
         {
-            if (item.Risk == RiskLevel.Protected || !policy.IsDeletionAllowed(item.PathOrKey))
+            if (item.Risk == RiskLevel.Protected
+                || !policy.IsDeletionAllowed(item.PathOrKey)
+                || _policy.IsPathBlocked(item.PathOrKey))
             {
                 skipped++;
-                reportItems.Add(ToReportItem(item, "Skipped", "Protected path"));
-                _undoLog.Append(jobId, ToUndo(item, "Skip", null, "Protected path"));
+                reportItems.Add(ToReportItem(item, "Skipped", "Protected or blocked by policy"));
+                _undoLog.Append(jobId, ToUndo(item, "Skip", null, "Protected or blocked by policy"));
                 continue;
             }
 
@@ -252,6 +299,8 @@ public sealed class CleanupWorkflowService
                         else
                         {
                             failed++;
+                            reportItems.Add(ToReportItem(item, "Failed", result.ErrorMessage));
+                            _undoLog.Append(jobId, ToUndo(item, "Fail", null, result.ErrorMessage));
                         }
 
                         break;
@@ -273,6 +322,14 @@ public sealed class CleanupWorkflowService
                             backup = _undoLog.BackupRegistryKey(item.PathOrKey, jobId);
                         }
 
+                        if (string.IsNullOrWhiteSpace(backup))
+                        {
+                            skipped++;
+                            reportItems.Add(ToReportItem(item, "Skipped", "Registry backup failed; not deleted"));
+                            _undoLog.Append(jobId, ToUndo(item, "Skip", null, "Backup failed"));
+                            break;
+                        }
+
                         var response = DeleteRegistryItem(item).GetAwaiter().GetResult();
                         if (response.Ok)
                         {
@@ -280,11 +337,17 @@ public sealed class CleanupWorkflowService
                             reportItems.Add(ToReportItem(item, "Deleted", response.Message));
                             _undoLog.Append(jobId, ToUndo(item, "DeleteRegistry", backup, response.Message));
                         }
-                        else
+                        else if (response.Code is "E_KEY_PROTECTED" or "E_NOT_FOUND")
                         {
                             skipped++;
                             reportItems.Add(ToReportItem(item, "Skipped", $"{response.Code}: {response.Message}"));
                             _undoLog.Append(jobId, ToUndo(item, "Skip", backup, response.Message));
+                        }
+                        else
+                        {
+                            failed++;
+                            reportItems.Add(ToReportItem(item, "Failed", $"{response.Code}: {response.Message}"));
+                            _undoLog.Append(jobId, ToUndo(item, "Fail", backup, response.Message));
                         }
 
                         break;
@@ -295,17 +358,24 @@ public sealed class CleanupWorkflowService
                         // Stop + disable without deleting the service binary blindly
                         var svc = new ServiceCleanup();
                         var stop = svc.Stop(item.PathOrKey);
-                        var disable = stop.Ok ? svc.Disable(item.PathOrKey) : stop;
+                        int? originalStart = null;
+                        var disable = stop.Ok ? svc.Disable(item.PathOrKey, out originalStart) : stop;
                         if (disable.Ok)
                         {
                             quarantined++;
                             reportItems.Add(ToReportItem(item, "ServiceDisabled", disable.Message));
-                            _undoLog.Append(jobId, ToUndo(item, "ServiceDisable", null, disable.Message));
+                            if (originalStart is int startValue)
+                            {
+                                _undoLog.WriteServiceBackup(jobId, item.PathOrKey, startValue);
+                            }
+
+                            _undoLog.Append(jobId, ToUndo(item, "ServiceDisable", originalStart?.ToString(), disable.Message));
                         }
                         else
                         {
                             skipped++;
-                            reportItems.Add(ToReportItem(item, "Skipped", disable.Message));
+                            reportItems.Add(ToReportItem(item, "Skipped", $"{disable.Code}: {disable.Message}"));
+                            _undoLog.Append(jobId, ToUndo(item, "Skip", null, disable.Message));
                         }
 
                         break;
@@ -313,7 +383,23 @@ public sealed class CleanupWorkflowService
 
                     case LeftoverKind.Com:
                     {
-                        string? backup = _undoLog.BackupRegistryKey(item.PathOrKey, jobId);
+                        if (!_policy.Document.AllowRegistryDelete)
+                        {
+                            skipped++;
+                            reportItems.Add(ToReportItem(item, "Skipped", "Policy disables registry delete"));
+                            _undoLog.Append(jobId, ToUndo(item, "Skip", null, "Policy"));
+                            break;
+                        }
+
+                        var backup = _undoLog.BackupRegistryKey(item.PathOrKey, jobId);
+                        if (string.IsNullOrWhiteSpace(backup))
+                        {
+                            skipped++;
+                            reportItems.Add(ToReportItem(item, "Skipped", "Registry backup failed; not deleted"));
+                            _undoLog.Append(jobId, ToUndo(item, "Skip", null, "Backup failed"));
+                            break;
+                        }
+
                         var response = DeleteRegistryItem(item).GetAwaiter().GetResult();
                         if (response.Ok)
                         {
@@ -321,10 +407,17 @@ public sealed class CleanupWorkflowService
                             reportItems.Add(ToReportItem(item, "Deleted", response.Message));
                             _undoLog.Append(jobId, ToUndo(item, "DeleteCom", backup, response.Message));
                         }
-                        else
+                        else if (response.Code is "E_KEY_PROTECTED" or "E_NOT_FOUND")
                         {
                             skipped++;
-                            reportItems.Add(ToReportItem(item, "Skipped", response.Message));
+                            reportItems.Add(ToReportItem(item, "Skipped", $"{response.Code}: {response.Message}"));
+                            _undoLog.Append(jobId, ToUndo(item, "Skip", backup, response.Message));
+                        }
+                        else
+                        {
+                            failed++;
+                            reportItems.Add(ToReportItem(item, "Failed", $"{response.Code}: {response.Message}"));
+                            _undoLog.Append(jobId, ToUndo(item, "Fail", backup, response.Message));
                         }
 
                         break;
@@ -394,7 +487,14 @@ public sealed class CleanupWorkflowService
             return AgentRuleLoadResult.Fail("E_RULE_NOT_FOUND", "agent-rules.json not found");
         }
 
-        _ruleWatcher ??= new RulePackWatcher(resolved);
+        if (_ruleWatcher is null || !string.Equals(_ruleWatcherPath, resolved, StringComparison.OrdinalIgnoreCase))
+        {
+            _ruleWatcher?.Dispose();
+            _ruleWatcherPath = resolved;
+            _ruleWatcher = new RulePackWatcher(resolved);
+            _ruleWatcher.Reloaded += result => AgentRulesReloaded?.Invoke(result);
+        }
+
         return _agentLoader.LoadFile(resolved);
     }
 
@@ -412,7 +512,6 @@ public sealed class CleanupWorkflowService
         candidates.Add(Path.Combine(AppContext.BaseDirectory, "agent-rules.json"));
         candidates.Add(Path.Combine(AppContext.BaseDirectory, "docs", "api", "agent-rules.sample.json"));
         candidates.Add(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", "api", "agent-rules.json")));
-        candidates.Add(@"C:\Users\Administrator\XiaomiMiMoProjects\.mimo-sessions\2026\09\27\windows-agent-agent\CleanSlate\docs\api\agent-rules.json");
 
         return candidates.FirstOrDefault(File.Exists);
     }
@@ -541,7 +640,7 @@ public sealed class CleanupWorkflowService
         foreach (var layer in layers)
         {
             processed++;
-            if (layer.LayerName is "L4Credential" or "L5Model" or "L4" or "L5")
+            if (AgentLayerClassifier.IsCredentialOrModel(layer.LayerName))
             {
                 skipped++;
                 reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Skipped", layer.Notes, "L4/L5 require explicit extra confirmation"));
@@ -553,6 +652,13 @@ public sealed class CleanupWorkflowService
             {
                 skipped++;
                 reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Skipped", null, "Path not found"));
+                continue;
+            }
+
+            if (_policy.IsPathBlocked(layer.TargetPath))
+            {
+                skipped++;
+                reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Skipped", null, "Blocked by policy"));
                 continue;
             }
 
@@ -573,7 +679,9 @@ public sealed class CleanupWorkflowService
                         reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Skipped", null, r.ErrorMessage));
                     }
                 }
-                else if (Directory.Exists(layer.TargetPath) && layer.LayerName is "L1Cache" or "L2Session")
+                else if (Directory.Exists(layer.TargetPath)
+                         && (layer.LayerName.Contains("Cache", StringComparison.OrdinalIgnoreCase)
+                             || layer.LayerName.Equals("L2Session", StringComparison.OrdinalIgnoreCase)))
                 {
                     var r = quarantine.QuarantineFolder(layer.TargetPath, jobId, layer.LayerName);
                     if (r.Success)
@@ -625,10 +733,10 @@ public sealed class CleanupWorkflowService
     /// <summary>Software health check (S3) — aggregates safe leftovers, agent caches, old apps.</summary>
     public HealthCheckResult RunHealthCheck(bool includeAgent = true)
     {
-        var agentLoader = new AgentCleanupPlanner();
         long agentBytes = 0;
         int agentPaths = 0;
         var recommended = new List<LeftoverItem>();
+        var pathPolicy = new PathSafetyPolicy();
 
         if (includeAgent)
         {
@@ -639,7 +747,7 @@ public sealed class CleanupWorkflowService
                 {
                     foreach (var layer in PlanAgentLayers(rule))
                     {
-                        if (layer.LayerName is not ("L1Cache" or "L2Session"))
+                        if (AgentLayerClassifier.IsCredentialOrModel(layer.LayerName))
                         {
                             continue;
                         }
@@ -649,16 +757,26 @@ public sealed class CleanupWorkflowService
                             continue;
                         }
 
+                        var protection = pathPolicy.GetProtection(layer.TargetPath);
+                        if (protection == PathProtectionLevel.Protected || layer.Risk == RiskLevel.Protected)
+                        {
+                            continue;
+                        }
+
+                        var risk = protection == PathProtectionLevel.Shared && layer.Risk < RiskLevel.High
+                            ? RiskLevel.High
+                            : layer.Risk;
+                        var kind = Directory.Exists(layer.TargetPath) ? LeftoverKind.Folder : LeftoverKind.File;
                         agentPaths++;
                         agentBytes += SafeDirSize(layer.TargetPath);
                         recommended.Add(new LeftoverItem(
                             Id: "health-agent:" + layer.TargetPath,
-                            Kind: Directory.Exists(layer.TargetPath) ? LeftoverKind.Folder : LeftoverKind.File,
+                            Kind: kind,
                             PathOrKey: layer.TargetPath,
                             MatchReason: layer.DisplayName + " " + layer.LayerName,
                             Confidence: 85,
-                            Risk: RiskLevel.Low,
-                            DefaultSelected: true,
+                            Risk: risk,
+                            DefaultSelected: layer.DefaultSelected && pathPolicy.CanDefaultSelect(risk, 85),
                             Recoverable: Recoverability.Quarantine));
                     }
                 }
@@ -756,32 +874,15 @@ public sealed class CleanupWorkflowService
 
     private async Task<HelperResponse> DeleteRegistryItem(LeftoverItem item)
     {
-        var path = item.PathOrKey.Replace('/', '\\');
+        var path = item.PathOrKey.Replace('/', '\\').Trim();
         if (!path.StartsWith("HK", StringComparison.OrdinalIgnoreCase))
         {
             return new HelperResponse(false, item.Id, "E_KIND", "Not a registry item", path);
         }
 
-        // Prefer deleting the whole key (leftover product/vendor key).
-        // Only fall back to single value delete when key delete is refused and path looks like a value.
-        var keyResult = await _elevated.DeleteRegistryKeyAsync(path);
-        if (keyResult.Ok)
-        {
-            return keyResult;
-        }
-
-        var lastSlash = path.LastIndexOf('\\');
-        if (lastSlash > 3)
-        {
-            var keyPath = path[..lastSlash];
-            var valueName = path[(lastSlash + 1)..];
-            if (valueName.IndexOfAny(['\\', '/']) < 0)
-            {
-                return await _elevated.DeleteRegistryValueAsync(keyPath, valueName);
-            }
-        }
-
-        return keyResult;
+        // Items are registry keys (product keys, CLSIDs, Uninstall entries). Never fall back to
+        // deleting a same-named value under the parent key: that reports success while the key remains.
+        return await _elevated.DeleteRegistryKeyAsync(RegistryPathGuard.Normalize(path));
     }
 
     private static UndoLogEntry ToUndo(LeftoverItem item, string action, string? backup, string? message) =>

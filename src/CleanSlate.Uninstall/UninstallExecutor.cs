@@ -42,6 +42,11 @@ public static class UninstallCommandParser
         var (file, args) = SplitCommand(raw);
 
         var kind = DetectKind(file, args, installLocation);
+        if (kind == UninstallKind.Msi)
+        {
+            args = NormalizeMsiArgs(args);
+        }
+
         var silentArgs = BuildSilentArgs(kind, args, quietUninstallString);
 
         return new UninstallCommand(
@@ -49,15 +54,28 @@ public static class UninstallCommandParser
             FileName: file,
             Arguments: args,
             Kind: kind,
-            SupportsSilent: silentArgs is not null || !string.IsNullOrWhiteSpace(quietUninstallString),
-            SilentArguments: FirstNonEmpty(quietUninstallString is not null ? args : null, silentArgs),
+            SupportsSilent: silentArgs is not null,
+            SilentArguments: silentArgs,
             RequiresElevation: true);
     }
 
     public static UninstallCommand? FromSoftwareEntry(SoftwareEntry entry) =>
         string.IsNullOrWhiteSpace(entry.UninstallString)
             ? null
-            : Parse(entry.UninstallString, installLocation: entry.InstallLocation);
+            : Parse(entry.UninstallString, entry.QuietUninstallString, entry.InstallLocation);
+
+    /// <summary>MSI uninstall must use /X{GUID}; /I{GUID} would reinstall or repair instead of uninstalling.</summary>
+    private static string NormalizeMsiArgs(string args)
+    {
+        return Regex.Replace(
+            args,
+            @"(?<!\S)/I(?=\s*""?\{[0-9A-Fa-f\-]{36}\}?)",
+            "/X",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    private static bool HasAnyFlag(string args, params string[] flags) =>
+        SplitArgs(args).Any(t => flags.Any(f => t.Equals(f, StringComparison.OrdinalIgnoreCase)));
 
     private static string? FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
@@ -101,10 +119,9 @@ public static class UninstallCommandParser
     private static UninstallKind DetectKind(string file, string args, string? installLocation)
     {
         var fileName = Path.GetFileName(file);
-        var full = $"{file} {args}".ToLowerInvariant();
 
         if (fileName.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) ||
-            full.Contains("msiexec", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals("msiexec", StringComparison.OrdinalIgnoreCase) ||
             Regex.IsMatch(args, @"\{[0-9A-Fa-f\-]{36}\}", RegexOptions.CultureInvariant))
         {
             return UninstallKind.Msi;
@@ -191,6 +208,23 @@ public static class UninstallCommandParser
 
     private static string? BuildSilentArgs(UninstallKind kind, string existingArgs, string? quietUninstallString)
     {
+        if (kind == UninstallKind.Msi)
+        {
+            // Never rely on /S for MSI: always pass /qn and /norestart so no UI or reboot prompt appears.
+            var args = NormalizeMsiArgs(existingArgs);
+            if (!HasAnyFlag(args, "/qn", "/quiet", "/qb"))
+            {
+                args = Append(args, "/qn");
+            }
+
+            if (!HasAnyFlag(args, "/norestart"))
+            {
+                args = Append(args, "/norestart");
+            }
+
+            return args;
+        }
+
         if (!string.IsNullOrWhiteSpace(quietUninstallString))
         {
             return existingArgs;
@@ -206,7 +240,6 @@ public static class UninstallCommandParser
 
         return kind switch
         {
-            UninstallKind.Msi => Append(existingArgs, "/qn /norestart"),
             UninstallKind.Nsis => Append(existingArgs, "/S"),
             UninstallKind.Inno => Append(existingArgs, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"),
             _ => null,
@@ -277,17 +310,25 @@ public sealed class UninstallExecutor
                 return new UninstallResult(false, -1, command.Kind, "E_UNINSTALL_START_FAILED", silent, DateTime.UtcNow - start);
             }
 
+            Task<string>? stdout = null;
+            Task<string>? stderr = null;
             if (!psi.UseShellExecute)
             {
-                // drain to avoid pipe full
-                _ = process.StandardOutput.ReadToEndAsync(cancellationToken);
-                _ = process.StandardError.ReadToEndAsync(cancellationToken);
+                // Drain asynchronously so a chatty uninstaller cannot block on a full pipe.
+                stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
             }
 
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            if (stdout is not null && stderr is not null)
+            {
+                try { await Task.WhenAll(stdout, stderr).ConfigureAwait(false); } catch { }
+            }
+
             var duration = DateTime.UtcNow - start;
 
-            return process.ExitCode == 0
+            // 3010 = success, reboot required.
+            return process.ExitCode is 0 or 3010
                 ? new UninstallResult(true, process.ExitCode, command.Kind, null, silent, duration)
                 : new UninstallResult(false, process.ExitCode, command.Kind, "E_UNINSTALL_NONZERO", silent, duration);
         }
@@ -297,7 +338,11 @@ public sealed class UninstallExecutor
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            return new UninstallResult(false, -1, command.Kind, "E_UAC_DENIED", silent, DateTime.UtcNow - start);
+            return new UninstallResult(false, -1, command.Kind, "E_UAC_CANCELLED", silent, DateTime.UtcNow - start);
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 740)
+        {
+            return new UninstallResult(false, -1, command.Kind, "E_ELEVATION_REQUIRED", silent, DateTime.UtcNow - start);
         }
         catch (Exception ex)
         {
@@ -317,6 +362,11 @@ public sealed class UninstallExecutor
             try
             {
                 var name = process.ProcessName;
+                if (process.Id <= 4 || process.Id == Environment.ProcessId || IsCriticalProcessName(name))
+                {
+                    continue;
+                }
+
                 var path = TryGetPath(process);
                 var matchName = names.Contains(name);
                 var matchPath = root is not null && path is not null && IsUnderDirectory(path, root);
@@ -347,19 +397,53 @@ public sealed class UninstallExecutor
         {
             try
             {
+                if (t.Id <= 4 || t.Id == Environment.ProcessId || IsCriticalProcessName(t.Name))
+                {
+                    continue;
+                }
+
                 using var p = Process.GetProcessById(t.Id);
-                p.Kill(entireProcessTree: true);
+                // Guard against PID reuse: the live process must still match the confirmed name/path.
+                if (!string.Equals(p.ProcessName, t.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(t.Path))
+                {
+                    var livePath = TryGetPath(p);
+                    if (!string.IsNullOrWhiteSpace(livePath)
+                        && !livePath.Equals(t.Path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                }
+
+                // Only kill the confirmed process itself; children were not confirmed by the user.
+                p.Kill(entireProcessTree: false);
                 p.WaitForExit((int)ProcessKillTimeout.TotalMilliseconds);
                 killed++;
             }
             catch
             {
-                // already exited
+                // already exited or access denied
             }
         }
 
         return killed;
     }
+
+    private static readonly HashSet<string> CriticalProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "System", "Idle", "Registry", "Memory Compression", "Secure System",
+        "smss", "csrss", "wininit", "services", "lsass", "LSAAS", "winlogon", "fontdrvhost", "dwm",
+        "svchost", "audiodg", "spoolsv", "sihost", "taskhostw", "explorer", "ShellExperienceHost",
+        "StartMenuExperienceHost", "SearchHost", "SearchIndexer", "MsMpEng", "SecurityHealthService",
+        "NisSrv", "WUDFHost", "WmiPrvSE", "conhost", "dllhost", "RuntimeBroker",
+    };
+
+    private static bool IsCriticalProcessName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && CriticalProcessNames.Contains(name.Trim());
 
     /// <summary>Legacy helper: find + kill (only used where explicit confirm exists).</summary>
     public int TerminateRelatedProcesses(IEnumerable<string> processNames, string? installLocation = null)

@@ -1,4 +1,5 @@
-﻿using System.IO.Pipes;
+﻿using System.ComponentModel;
+using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 
@@ -51,7 +52,7 @@ public sealed class ElevatedCleanupClient
             var psi = new System.Diagnostics.ProcessStartInfo
             {
                 FileName = _helperExePath,
-                Arguments = "--token " + _token,
+                Arguments = "--token " + QuoteArgument(_token),
                 UseShellExecute = true,
                 Verb = "runas",
                 CreateNoWindow = true,
@@ -62,23 +63,52 @@ public sealed class ElevatedCleanupClient
                 return new HelperResponse(false, request.RequestId, "E_HELPER_START", "Failed to start elevated helper.", null);
             }
 
-            await using var client = new NamedPipeClientStream(".", HelperProtocol.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-            await client.ConnectAsync(TimeSpan.FromSeconds(15), ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(45));
+
+            await using var client = new NamedPipeClientStream(".", HelperProtocol.GetPipeName(_token), PipeDirection.InOut, PipeOptions.Asynchronous);
+            await client.ConnectAsync(TimeSpan.FromSeconds(15), timeoutCts.Token);
 
             var json = JsonSerializer.Serialize(request, HelperProtocol.Json) + "\n";
             var bytes = Encoding.UTF8.GetBytes(json);
-            await client.WriteAsync(bytes, ct);
-            await client.FlushAsync(ct);
+            await client.WriteAsync(bytes, timeoutCts.Token);
+            await client.FlushAsync(timeoutCts.Token);
 
-            using var reader = new StreamReader(client, Encoding.UTF8);
-            var line = await reader.ReadLineAsync(ct);
+            using var reader = new StreamReader(client, Encoding.UTF8, leaveOpen: true);
+            var line = await reader.ReadLineAsync(timeoutCts.Token);
             if (string.IsNullOrWhiteSpace(line))
             {
                 return new HelperResponse(false, request.RequestId, "E_EMPTY_RESPONSE", "Helper returned empty response.", null);
             }
 
             var response = JsonSerializer.Deserialize<HelperResponse>(line, HelperProtocol.Json);
-            return response ?? new HelperResponse(false, request.RequestId, "E_PARSE", "Invalid helper response.", line);
+            if (response is null)
+            {
+                return new HelperResponse(false, request.RequestId, "E_PARSE", "Invalid helper response.", line);
+            }
+
+            if (!string.Equals(response.RequestId, request.RequestId, StringComparison.Ordinal))
+            {
+                return new HelperResponse(false, request.RequestId, "E_RESPONSE_MISMATCH", "Helper response id mismatch.", response.RequestId);
+            }
+
+            return response;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return new HelperResponse(false, request.RequestId, "E_UAC_CANCELLED", "Elevation was cancelled.", ex.Message);
+        }
+        catch (Win32Exception ex)
+        {
+            return new HelperResponse(false, request.RequestId, "E_HELPER_START", ex.Message, ex.NativeErrorCode.ToString());
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new HelperResponse(false, request.RequestId, "E_HELPER_TIMEOUT", "Elevated helper did not respond in time.", null);
+        }
+        catch (TimeoutException)
+        {
+            return new HelperResponse(false, request.RequestId, "E_HELPER_TIMEOUT", "Elevated helper did not respond in time.", null);
         }
         catch (Exception ex)
         {
@@ -86,93 +116,50 @@ public sealed class ElevatedCleanupClient
         }
     }
 
-    private static HelperResponse ExecuteLocal(HelperRequest request)
+    private static HelperResponse ExecuteLocal(HelperRequest request) => ElevatedHelperProgram.ExecuteCore(request);
+
+    private static string QuoteArgument(string value)
     {
-        // Mirror helper SafetyGate behavior without IPC
-        if (!SafetyGate.CanDeletePath(request.Path ?? string.Empty) &&
-            (request.Action == "DeleteFile" || request.Action == "DeleteFolder"))
+        if (value.Length == 0)
         {
-            return new HelperResponse(false, request.RequestId, "E_PATH_PROTECTED", "Path is protected.", request.Path);
+            return "\"\"";
         }
 
-        try
+        if (!value.Any(c => char.IsWhiteSpace(c) || c == '"'))
         {
-            switch (request.Action)
+            return value;
+        }
+
+        var sb = new StringBuilder("\"");
+        for (var i = 0; i < value.Length; i++)
+        {
+            var backslashes = 0;
+            while (i < value.Length && value[i] == '\\')
             {
-                case "DeleteFile" when request.Path is not null && File.Exists(request.Path):
-                    if (!SafetyGate.CanDeletePath(request.Path))
-                    {
-                        return new HelperResponse(false, request.RequestId, "E_PATH_PROTECTED", "Path is protected.", request.Path);
-                    }
+                backslashes++;
+                i++;
+            }
 
-                    File.Delete(request.Path);
-                    return new HelperResponse(true, request.RequestId, null, "File deleted.", request.Path);
+            if (i == value.Length)
+            {
+                sb.Append('\\', backslashes * 2);
+                break;
+            }
 
-                case "DeleteFolder" when request.Path is not null && Directory.Exists(request.Path):
-                    if (!SafetyGate.CanDeletePath(request.Path))
-                    {
-                        return new HelperResponse(false, request.RequestId, "E_PATH_PROTECTED", "Path is protected.", request.Path);
-                    }
-
-                    Directory.Delete(request.Path, recursive: true);
-                    return new HelperResponse(true, request.RequestId, null, "Folder deleted.", request.Path);
-
-                case "DeleteRegistryKey" when request.KeyPath is not null:
-                    return DeleteRegKeyLocal(request);
-
-                case "DeleteRegistryValue" when request.KeyPath is not null && request.ValueName is not null:
-                    return DeleteRegValueLocal(request);
-
-                default:
-                    return new HelperResponse(false, request.RequestId, "E_NOT_FOUND", "Target not found or unsupported.", request.Path ?? request.KeyPath);
+            if (value[i] == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+                sb.Append('"');
+            }
+            else
+            {
+                sb.Append('\\', backslashes);
+                sb.Append(value[i]);
             }
         }
-        catch (Exception ex)
-        {
-            return new HelperResponse(false, request.RequestId, "E_FAIL", ex.Message, ex.GetType().Name);
-        }
-    }
 
-    private static HelperResponse DeleteRegKeyLocal(HelperRequest request)
-    {
-        if (!SafetyGate.CanDeleteRegistry(request.KeyPath!))
-        {
-            return new HelperResponse(false, request.RequestId, "E_KEY_PROTECTED", "Registry key is protected.", request.KeyPath);
-        }
-
-        var (hive, sub) = Split(request.KeyPath!);
-        var root = hive.ToUpperInvariant() is "HKLM" or "HKEY_LOCAL_MACHINE"
-            ? Microsoft.Win32.Registry.LocalMachine
-            : Microsoft.Win32.Registry.CurrentUser;
-        root.DeleteSubKeyTree(sub, throwOnMissingSubKey: false);
-        return new HelperResponse(true, request.RequestId, null, "Key deleted.", request.KeyPath);
-    }
-
-    private static HelperResponse DeleteRegValueLocal(HelperRequest request)
-    {
-        if (!SafetyGate.CanDeleteRegistry(request.KeyPath!))
-        {
-            return new HelperResponse(false, request.RequestId, "E_KEY_PROTECTED", "Registry key is protected.", request.KeyPath);
-        }
-
-        var (hive, sub) = Split(request.KeyPath!);
-        var root = hive.ToUpperInvariant() is "HKLM" or "HKEY_LOCAL_MACHINE"
-            ? Microsoft.Win32.Registry.LocalMachine
-            : Microsoft.Win32.Registry.CurrentUser;
-        using var key = root.OpenSubKey(sub, writable: true);
-        if (key is null)
-        {
-            return new HelperResponse(false, request.RequestId, "E_NOT_FOUND", "Key not found.", request.KeyPath);
-        }
-
-        key.DeleteValue(request.ValueName!, throwOnMissingValue: false);
-        return new HelperResponse(true, request.RequestId, null, "Value deleted.", $"{request.KeyPath}\\{request.ValueName}");
-    }
-
-    private static (string Hive, string Sub) Split(string keyPath)
-    {
-        var idx = keyPath.IndexOf('\\');
-        return idx <= 0 ? (keyPath, string.Empty) : (keyPath[..idx], keyPath[(idx + 1)..]);
+        sb.Append('"');
+        return sb.ToString();
     }
 
     private static bool IsCurrentProcessElevated()

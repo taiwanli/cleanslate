@@ -1,44 +1,115 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace CleanSlate.Safety;
 
 /// <summary>
-/// Moves installed folders to another drive with a rollback journal.
+/// Relocates installed folders to another drive with a verifiable rollback journal.
 /// </summary>
 public sealed class SoftwareRelocator
 {
+    private static readonly string RelocateRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "CleanSlate",
+        "relocate");
+
     public RelocationResult Relocate(string sourceDirectory, string destinationDirectory, bool copyMode = true)
     {
-        if (!Directory.Exists(sourceDirectory))
+        if (string.IsNullOrWhiteSpace(sourceDirectory) || string.IsNullOrWhiteSpace(destinationDirectory))
         {
-            return RelocationResult.Fail(sourceDirectory, "E_SRC_MISSING", "Source directory not found.");
+            return RelocationResult.Fail(sourceDirectory ?? string.Empty, "E_ARG", "Source and destination are required.");
         }
 
-        if (GetProtection(sourceDirectory))
+        string source;
+        string destination;
+        try
         {
-            return RelocationResult.Fail(sourceDirectory, "E_PATH_PROTECTED", "Source path is protected.");
+            source = Path.GetFullPath(sourceDirectory).TrimEnd('\\');
+            destination = Path.GetFullPath(destinationDirectory).TrimEnd('\\');
+        }
+        catch (Exception ex)
+        {
+            return RelocationResult.Fail(sourceDirectory, "E_PATH", ex.Message);
+        }
+
+        if (!Directory.Exists(source))
+        {
+            return RelocationResult.Fail(source, "E_SRC_MISSING", "Source directory not found.");
+        }
+
+        var policy = new PathSafetyPolicy();
+        if (policy.GetProtection(source) != PathProtectionLevel.None)
+        {
+            return RelocationResult.Fail(source, "E_PATH_PROTECTED", "Source path is protected.");
+        }
+
+        if (policy.GetProtection(destination) != PathProtectionLevel.None)
+        {
+            return RelocationResult.Fail(destination, "E_PATH_PROTECTED", "Destination path is protected.");
+        }
+
+        if (source.Equals(destination, StringComparison.OrdinalIgnoreCase)
+            || IsSameOrNested(source, destination)
+            || IsSameOrNested(destination, source))
+        {
+            return RelocationResult.Fail(destination, "E_DEST_OVERLAP", "Source and destination must not be the same or nested.");
+        }
+
+        if (File.Exists(destination))
+        {
+            return RelocationResult.Fail(destination, "E_DEST", "Destination is an existing file.");
+        }
+
+        if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
+        {
+            return RelocationResult.Fail(destination, "E_DEST_NOT_EMPTY", "Destination directory is not empty.");
         }
 
         try
         {
-            Directory.CreateDirectory(destinationDirectory);
+            if (new DirectoryInfo(source).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return RelocationResult.Fail(source, "E_REPARSE", "Source directory is a reparse point.");
+            }
         }
         catch (Exception ex)
         {
-            return RelocationResult.Fail(destinationDirectory, "E_DEST", ex.Message);
+            return RelocationResult.Fail(source, "E_SRC", ex.Message);
         }
 
-        var journalPath = Path.Combine(destinationDirectory, ".cleanslate-relocate.json");
-        var backupRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "CleanSlate",
-            "relocate",
-            DateTime.UtcNow.ToString("yyyyMMddHHmmssfff"));
-        Directory.CreateDirectory(backupRoot);
+        List<string> dirs;
+        List<string> files;
+        Dictionary<string, long> expectedSizes;
+        long sourceSize;
+        try
+        {
+            (dirs, files) = CollectTree(source);
+            expectedSizes = files.ToDictionary(
+                f => Path.GetRelativePath(source, f),
+                f => new FileInfo(f).Length,
+                StringComparer.OrdinalIgnoreCase);
+            sourceSize = expectedSizes.Values.Sum();
+        }
+        catch (Exception ex)
+        {
+            return RelocationResult.Fail(source, "E_SRC", ex.Message);
+        }
 
+        var backupRoot = Path.Combine(RelocateRoot, DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N")[..6]);
+        if (!HasFreeSpace(destination, sourceSize + 16 * 1024 * 1024))
+        {
+            return RelocationResult.Fail(destination, "E_DISK_SPACE", "Not enough free space on the destination drive.");
+        }
+
+        if (!HasFreeSpace(backupRoot, sourceSize + 16 * 1024 * 1024))
+        {
+            return RelocationResult.Fail(backupRoot, "E_DISK_SPACE", "Not enough free space for the rollback backup.");
+        }
+
+        var journalPath = Path.Combine(destination, ".cleanslate-relocate.json");
         var journal = new RelocationJournal(
-            Source: sourceDirectory,
-            Destination: destinationDirectory,
+            Source: source,
+            Destination: destination,
             BackupRoot: backupRoot,
             Utc: DateTime.UtcNow,
             Mode: copyMode ? "CopyReplace" : "Move",
@@ -46,104 +117,344 @@ public sealed class SoftwareRelocator
 
         try
         {
-            // Copy tree
-            CopyTree(sourceDirectory, destinationDirectory);
+            Directory.CreateDirectory(destination);
+            File.WriteAllText(journalPath, JsonSerializer.Serialize(journal));
 
-            if (!copyMode)
-            {
-                // Keep original as backup then delete
-                CopyTree(sourceDirectory, Path.Combine(backupRoot, "original"));
-            }
-            else
-            {
-                CopyTree(sourceDirectory, Path.Combine(backupRoot, "original"));
-            }
+            CopyDirectory(source, destination, dirs, files);
+            VerifyCopiedTree(source, destination, dirs, files);
+
+            var originalBackup = Path.Combine(backupRoot, "original");
+            Directory.CreateDirectory(backupRoot);
+            CopyDirectory(source, originalBackup, dirs, files);
+            VerifyCopiedTree(source, originalBackup, dirs, files);
 
             journal = journal with { Status = "Copied" };
             File.WriteAllText(journalPath, JsonSerializer.Serialize(journal));
 
-            return RelocationResult.Ok(journal with { Status = "Completed" }, journalPath);
+            Directory.Delete(source, recursive: true);
+
+            journal = journal with { Status = "Completed" };
+            File.WriteAllText(journalPath, JsonSerializer.Serialize(journal));
+            return RelocationResult.Ok(journal, journalPath);
         }
         catch (Exception ex)
         {
             journal = journal with { Status = "Failed" };
             try
             {
-                File.WriteAllText(journalPath, JsonSerializer.Serialize(journal));
+                if (Directory.Exists(destination))
+                {
+                    File.WriteAllText(journalPath, JsonSerializer.Serialize(journal));
+                }
             }
             catch
             {
                 // ignore
             }
 
-            return RelocationResult.Fail(sourceDirectory, "E_RELOCATE_FAIL", ex.Message);
+            // If the rollback backup is complete, make sure the source is intact before cleaning up.
+            var originalBackup = Path.Combine(backupRoot, "original");
+            var backupComplete = IsBackupComplete(originalBackup, expectedSizes);
+            var sourceIntact = Directory.Exists(source) && IsBackupComplete(source, expectedSizes);
+            if (!sourceIntact && backupComplete)
+            {
+                try
+                {
+                    if (Directory.Exists(source))
+                    {
+                        Directory.Delete(source, recursive: true);
+                    }
+
+                    var (bDirs, bFiles) = CollectTree(originalBackup);
+                    CopyDirectory(originalBackup, source, bDirs, bFiles);
+                    VerifyCopiedTree(originalBackup, source, bDirs, bFiles);
+                    sourceIntact = true;
+                }
+                catch
+                {
+                    sourceIntact = false;
+                }
+            }
+
+            if (sourceIntact)
+            {
+                try
+                {
+                    if (Directory.Exists(destination))
+                    {
+                        Directory.Delete(destination, recursive: true);
+                    }
+                }
+                catch
+                {
+                    // ignore cleanup failure
+                }
+
+                try
+                {
+                    if (Directory.Exists(backupRoot))
+                    {
+                        Directory.Delete(backupRoot, recursive: true);
+                    }
+                }
+                catch
+                {
+                    // ignore cleanup failure
+                }
+            }
+
+            return RelocationResult.Fail(source, "E_RELOCATE_FAIL", ex.Message);
+        }
+    }
+
+    private static bool IsBackupComplete(string root, IReadOnlyDictionary<string, long> expectedFiles)
+    {
+        if (!Directory.Exists(root))
+        {
+            return false;
+        }
+
+        try
+        {
+            var count = 0;
+            foreach (var pair in expectedFiles)
+            {
+                var target = Path.Combine(root, pair.Key);
+                if (!File.Exists(target) || new FileInfo(target).Length != pair.Value)
+                {
+                    return false;
+                }
+
+                count++;
+            }
+
+            return count == expectedFiles.Count;
+        }
+        catch
+        {
+            return false;
         }
     }
 
     public RelocationResult Rollback(string journalPath)
     {
-        if (!File.Exists(journalPath))
-        {
-            return RelocationResult.Fail(journalPath, "E_JOURNAL_MISSING", "Journal not found.");
-        }
-
-        RelocationJournal? journal;
+        string fullJournalPath;
         try
         {
-            journal = JsonSerializer.Deserialize<RelocationJournal>(File.ReadAllText(journalPath));
+            fullJournalPath = Path.GetFullPath(journalPath);
         }
         catch (Exception ex)
         {
             return RelocationResult.Fail(journalPath, "E_JOURNAL", ex.Message);
         }
 
-        if (journal is null)
+        if (!File.Exists(fullJournalPath))
         {
-            return RelocationResult.Fail(journalPath, "E_JOURNAL", "Invalid journal.");
+            return RelocationResult.Fail(fullJournalPath, "E_JOURNAL_MISSING", "Journal not found.");
+        }
+
+        RelocationJournal? journal;
+        try
+        {
+            journal = JsonSerializer.Deserialize<RelocationJournal>(File.ReadAllText(fullJournalPath));
+        }
+        catch (Exception ex)
+        {
+            return RelocationResult.Fail(fullJournalPath, "E_JOURNAL", ex.Message);
+        }
+
+        if (journal is null
+            || string.IsNullOrWhiteSpace(journal.Source)
+            || string.IsNullOrWhiteSpace(journal.Destination)
+            || string.IsNullOrWhiteSpace(journal.BackupRoot))
+        {
+            return RelocationResult.Fail(fullJournalPath, "E_JOURNAL", "Invalid journal.");
+        }
+
+        string source;
+        string destination;
+        string backupRoot;
+        try
+        {
+            source = Path.GetFullPath(journal.Source).TrimEnd('\\');
+            destination = Path.GetFullPath(journal.Destination).TrimEnd('\\');
+            backupRoot = Path.GetFullPath(journal.BackupRoot).TrimEnd('\\');
+        }
+        catch (Exception ex)
+        {
+            return RelocationResult.Fail(fullJournalPath, "E_JOURNAL", ex.Message);
+        }
+
+        var expectedJournal = Path.Combine(destination, ".cleanslate-relocate.json");
+        if (!fullJournalPath.Equals(expectedJournal, StringComparison.OrdinalIgnoreCase))
+        {
+            return RelocationResult.Fail(fullJournalPath, "E_JOURNAL", "Journal does not belong to the recorded destination.");
+        }
+
+        var relocateRootWithSep = Path.GetFullPath(RelocateRoot).TrimEnd('\\') + "\\";
+        if (!backupRoot.StartsWith(relocateRootWithSep, StringComparison.OrdinalIgnoreCase))
+        {
+            return RelocationResult.Fail(fullJournalPath, "E_JOURNAL", "Backup path is outside the CleanSlate backup root.");
+        }
+
+        var policy = new PathSafetyPolicy();
+        if (policy.GetProtection(source) != PathProtectionLevel.None)
+        {
+            return RelocationResult.Fail(source, "E_PATH_PROTECTED", "Source path is protected.");
+        }
+
+        if (source.Equals(destination, StringComparison.OrdinalIgnoreCase)
+            || IsSameOrNested(source, destination)
+            || IsSameOrNested(destination, source))
+        {
+            return RelocationResult.Fail(destination, "E_DEST_OVERLAP", "Source and destination overlap.");
+        }
+
+        var originalBackup = Path.Combine(backupRoot, "original");
+        if (!Directory.Exists(originalBackup))
+        {
+            return RelocationResult.Fail(originalBackup, "E_BACKUP_MISSING", "Rollback backup not found.");
         }
 
         try
         {
-            var originalBackup = Path.Combine(journal.BackupRoot, "original");
-            if (Directory.Exists(originalBackup))
+            var (dirs, files) = CollectTree(originalBackup);
+
+            // Restore the original source from the verified backup, replacing any partial source.
+            if (Directory.Exists(source))
             {
-                // Restore only if source missing or user forces — we restore into source if missing
-                if (!Directory.Exists(journal.Source))
-                {
-                    CopyTree(originalBackup, journal.Source);
-                }
+                Directory.Delete(source, recursive: true);
             }
 
-            return RelocationResult.Ok(journal with { Status = "RolledBack" }, journalPath);
+            var parent = Path.GetDirectoryName(source);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                Directory.CreateDirectory(parent);
+            }
+
+            CopyDirectory(originalBackup, source, dirs, files);
+            VerifyCopiedTree(originalBackup, source, dirs, files);
+
+            if (Directory.Exists(destination))
+            {
+                Directory.Delete(destination, recursive: true);
+            }
+
+            if (Directory.Exists(backupRoot))
+            {
+                Directory.Delete(backupRoot, recursive: true);
+            }
+
+            return RelocationResult.Ok(journal with { Status = "RolledBack" }, fullJournalPath);
         }
         catch (Exception ex)
         {
-            return RelocationResult.Fail(journalPath, "E_ROLLBACK", ex.Message);
+            return RelocationResult.Fail(fullJournalPath, "E_ROLLBACK", ex.Message);
         }
     }
 
-    private static void CopyTree(string source, string dest)
+    private static bool IsSameOrNested(string parent, string child)
     {
-        foreach (var dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        var parentWithSep = parent.TrimEnd('\\') + "\\";
+        return child.StartsWith(parentWithSep, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasFreeSpace(string pathForDrive, long requiredBytes)
+    {
+        try
         {
-            var rel = Path.GetRelativePath(source, dir);
-            Directory.CreateDirectory(Path.Combine(dest, rel));
+            var root = Path.GetPathRoot(Path.GetFullPath(pathForDrive));
+            if (string.IsNullOrEmpty(root))
+            {
+                return true;
+            }
+
+            return new DriveInfo(root).AvailableFreeSpace >= requiredBytes;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static (List<string> Dirs, List<string> Files) CollectTree(string source)
+    {
+        var dirs = new List<string>();
+        var files = new List<string>();
+        var option = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = false,
+            AttributesToSkip = 0,
+        };
+
+        foreach (var dir in Directory.EnumerateDirectories(source, "*", option))
+        {
+            if (new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new IOException("Directory contains a reparse point: " + dir);
+            }
+
+            dirs.Add(dir);
         }
 
-        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(source, "*", option))
         {
-            var rel = Path.GetRelativePath(source, file);
-            var target = Path.Combine(dest, rel);
+            if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
+            {
+                throw new IOException("Directory contains a reparse point: " + file);
+            }
+
+            files.Add(file);
+        }
+
+        return (dirs, files);
+    }
+
+    private static void CopyDirectory(string source, string dest, IReadOnlyList<string> dirs, IReadOnlyList<string> files)
+    {
+        Directory.CreateDirectory(dest);
+        foreach (var dir in dirs)
+        {
+            Directory.CreateDirectory(Path.Combine(dest, Path.GetRelativePath(source, dir)));
+        }
+
+        foreach (var file in files)
+        {
+            var target = Path.Combine(dest, Path.GetRelativePath(source, file));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target, overwrite: true);
+            File.Copy(file, target, overwrite: false);
+            File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(file));
         }
     }
 
-    private static bool GetProtection(string path)
+    private static void VerifyCopiedTree(string source, string dest, IReadOnlyList<string> dirs, IReadOnlyList<string> files)
     {
-        var p = path.Replace('/', '\\');
-        return p.StartsWith(@"C:\Windows\", StringComparison.OrdinalIgnoreCase)
-               || p.StartsWith(@"C:\Program Files\WindowsApps\", StringComparison.OrdinalIgnoreCase);
+        foreach (var dir in dirs)
+        {
+            if (!Directory.Exists(Path.Combine(dest, Path.GetRelativePath(source, dir))))
+            {
+                throw new IOException("Relocation verify failed (missing folder).");
+            }
+        }
+
+        foreach (var file in files)
+        {
+            var target = Path.Combine(dest, Path.GetRelativePath(source, file));
+            if (!File.Exists(target) || new FileInfo(file).Length != new FileInfo(target).Length)
+            {
+                throw new IOException("Relocation verify failed (size mismatch).");
+            }
+
+            using var a = File.OpenRead(file);
+            using var b = File.OpenRead(target);
+            var ha = SHA256.HashData(a);
+            var hb = SHA256.HashData(b);
+            if (!CryptographicOperations.FixedTimeEquals(ha, hb))
+            {
+                throw new IOException("Relocation verify failed (hash mismatch).");
+            }
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 ﻿using CleanSlate.Core;
+using CleanSlate.Safety;
 
 namespace CleanSlate.Uninstall;
 
@@ -7,17 +8,36 @@ namespace CleanSlate.Uninstall;
 /// </summary>
 public sealed class BatchUninstallService
 {
-    private readonly UninstallExecutor _executor = new();
+    private readonly UninstallExecutor _executor;
+    private readonly PolicyWhitelist _policy;
+
+    public BatchUninstallService(UninstallExecutor? executor = null, PolicyWhitelist? policy = null)
+    {
+        _executor = executor ?? new UninstallExecutor();
+        _policy = policy ?? PolicyWhitelist.Load();
+    }
 
     public event Action<BatchUninstallProgress>? Progress;
 
     public async Task<BatchUninstallSummary> RunAsync(
         IReadOnlyList<SoftwareEntry> targets,
         bool silent = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool elevate = false)
     {
         var results = new List<BatchUninstallResult>();
         int succeeded = 0, failed = 0, skipped = 0;
+
+        if (!_policy.Document.AllowBatchUninstall)
+        {
+            foreach (var entry in targets)
+            {
+                skipped++;
+                results.Add(new BatchUninstallResult(entry.DisplayName, false, "E_POLICY_BATCH", "Batch uninstall is disabled by policy"));
+            }
+
+            return new BatchUninstallSummary(succeeded, failed, skipped, results);
+        }
 
         for (var i = 0; i < targets.Count; i++)
         {
@@ -32,6 +52,13 @@ public sealed class BatchUninstallService
                 continue;
             }
 
+            if (!_policy.IsSoftwareAllowed(entry.DisplayName))
+            {
+                skipped++;
+                results.Add(new BatchUninstallResult(entry.DisplayName, false, "E_POLICY_DENIED", "Software is not allowed by policy"));
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(entry.UninstallString))
             {
                 skipped++;
@@ -39,10 +66,9 @@ public sealed class BatchUninstallService
                 continue;
             }
 
-            var command = UninstallCommandParser.Parse(entry.UninstallString, installLocation: entry.InstallLocation);
-            
+            var command = UninstallCommandParser.Parse(entry.UninstallString, entry.QuietUninstallString, entry.InstallLocation);
 
-            var result = await _executor.ExecuteAsync(command, silent, elevate: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var result = await _executor.ExecuteAsync(command, silent, elevate, cancellationToken).ConfigureAwait(false);
             if (result.Success)
             {
                 succeeded++;

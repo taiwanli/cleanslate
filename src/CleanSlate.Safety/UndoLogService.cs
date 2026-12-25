@@ -40,24 +40,31 @@ public sealed class UndoLogService
             Items: []);
 
         var path = JobPath(jobId);
-        File.WriteAllText(path, JsonSerializer.Serialize(job, JsonOptions), Encoding.UTF8);
+        lock (_gate)
+        {
+            WriteAtomic(path, JsonSerializer.Serialize(job, JsonOptions));
+        }
+
         return path;
     }
 
     public void Append(string jobId, UndoLogEntry entry)
     {
         var path = JobPath(jobId);
-        var job = Load(jobId);
-        if (job is null)
+        lock (_gate)
         {
-            job = new UndoJob(jobId, "Unknown", null, DateTime.UtcNow, [entry]);
-        }
-        else
-        {
-            job = job with { Items = job.Items.Append(entry).ToList() };
-        }
+            var job = Load(jobId);
+            if (job is null)
+            {
+                job = new UndoJob(jobId, "Unknown", null, DateTime.UtcNow, [entry]);
+            }
+            else
+            {
+                job = job with { Items = (job.Items ?? []).Append(entry).ToList() };
+            }
 
-        File.WriteAllText(path, JsonSerializer.Serialize(job, JsonOptions), Encoding.UTF8);
+            WriteAtomic(path, JsonSerializer.Serialize(job, JsonOptions));
+        }
     }
 
     public UndoJob? Load(string jobId)
@@ -68,7 +75,14 @@ public sealed class UndoLogService
             return null;
         }
 
-        return JsonSerializer.Deserialize<UndoJob>(File.ReadAllText(path), JsonOptions);
+        try
+        {
+            return JsonSerializer.Deserialize<UndoJob>(File.ReadAllText(path), JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public IReadOnlyList<UndoJob> ListJobs()
@@ -78,12 +92,24 @@ public sealed class UndoLogService
             return [];
         }
 
-        return Directory.EnumerateFiles(_root, "undo-*.json")
-            .Select(f => JsonSerializer.Deserialize<UndoJob>(File.ReadAllText(f), JsonOptions))
-            .Where(j => j is not null)
-            .Select(j => j!)
-            .OrderByDescending(j => j.UtcStarted)
-            .ToList();
+        var jobs = new List<UndoJob>();
+        foreach (var file in Directory.EnumerateFiles(_root, "undo-*.json"))
+        {
+            try
+            {
+                var job = JsonSerializer.Deserialize<UndoJob>(File.ReadAllText(file), JsonOptions);
+                if (job is not null)
+                {
+                    jobs.Add(job);
+                }
+            }
+            catch
+            {
+                // Skip corrupted undo files instead of hiding every other job.
+            }
+        }
+
+        return jobs.OrderByDescending(j => j.UtcStarted).ToList();
     }
 
     /// <summary>Export a single registry key to .reg (best-effort via reg.exe).</summary>
@@ -91,6 +117,11 @@ public sealed class UndoLogService
     {
         try
         {
+            if (!QuarantineService.IsValidJobId(jobId) || string.IsNullOrWhiteSpace(keyPath))
+            {
+                return null;
+            }
+
             var backupDir = Path.Combine(_root, jobId, "reg");
             Directory.CreateDirectory(backupDir);
 
@@ -111,12 +142,16 @@ public sealed class UndoLogService
             var psi = new System.Diagnostics.ProcessStartInfo
             {
                 FileName = "reg.exe",
-                Arguments = $"export \"{normalized}\" \"{outPath}\" /y",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
+
+            psi.ArgumentList.Add("export");
+            psi.ArgumentList.Add(normalized);
+            psi.ArgumentList.Add(outPath);
+            psi.ArgumentList.Add("/y");
 
             using var process = System.Diagnostics.Process.Start(psi);
             if (process is null)
@@ -124,8 +159,14 @@ public sealed class UndoLogService
                 return null;
             }
 
-            process.WaitForExit(10_000);
-            return process.ExitCode == 0 && File.Exists(outPath) ? outPath : null;
+            if (!process.WaitForExit(10_000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return null;
+            }
+
+            var info = new FileInfo(outPath);
+            return process.ExitCode == 0 && info.Exists && info.Length > 0 ? outPath : null;
         }
         catch
         {
@@ -133,16 +174,97 @@ public sealed class UndoLogService
         }
     }
 
+    public void WriteServiceBackup(string jobId, string serviceName, int originalStart)
+    {
+        if (!QuarantineService.IsValidJobId(jobId))
+        {
+            return;
+        }
+
+        try
+        {
+            var dir = Path.Combine(_root, jobId);
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "services.json");
+            lock (_gate)
+            {
+                Dictionary<string, int> map;
+                try
+                {
+                    map = File.Exists(path)
+                        ? JsonSerializer.Deserialize<Dictionary<string, int>>(File.ReadAllText(path)) ?? []
+                        : [];
+                }
+                catch
+                {
+                    map = [];
+                }
+
+                map[serviceName] = originalStart;
+                WriteAtomic(path, JsonSerializer.Serialize(map, JsonOptions));
+            }
+        }
+        catch
+        {
+            // best effort
+        }
+    }
+
+    public IReadOnlyDictionary<string, int> LoadServiceBackups(string jobId)
+    {
+        try
+        {
+            if (!QuarantineService.IsValidJobId(jobId))
+            {
+                return new Dictionary<string, int>();
+            }
+
+            var path = Path.Combine(_root, jobId, "services.json");
+            if (!File.Exists(path))
+            {
+                return new Dictionary<string, int>();
+            }
+
+            return JsonSerializer.Deserialize<Dictionary<string, int>>(File.ReadAllText(path))
+                   ?? new Dictionary<string, int>();
+        }
+        catch
+        {
+            return new Dictionary<string, int>();
+        }
+    }
+
+    private readonly object _gate = new();
+
+    private static void WriteAtomic(string path, string content)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, content, Encoding.UTF8);
+        File.Move(temp, path, overwrite: true);
+    }
+
     private string JobPath(string jobId) => Path.Combine(_root, $"undo-{Sanitize(jobId)}.json");
 
     private static string Sanitize(string jobId)
     {
+        if (string.IsNullOrWhiteSpace(jobId))
+        {
+            return "invalid";
+        }
+
         foreach (var c in Path.GetInvalidFileNameChars())
         {
             jobId = jobId.Replace(c, '_');
         }
 
-        return jobId;
+        jobId = jobId.Replace("..", "_", StringComparison.Ordinal).Trim('.');
+        return string.IsNullOrWhiteSpace(jobId) ? "invalid" : jobId;
     }
 
     private static string RegexSafeFile(string keyPath) =>

@@ -42,7 +42,7 @@ public class RulePackCdnTests
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         try
         {
-            var bytes = System.Text.Encoding.UTF8.GetBytes("{\"schemaVersion\":1,\"rules\":[]}");
+            var bytes = System.Text.Encoding.UTF8.GetBytes("{\"schemaVersion\":1,\"rules\":[{\"agentId\":\"test\",\"displayName\":\"Test App\",\"processNames\":[],\"pathPatterns\":[],\"layers\":[{\"name\":\"L1Cache\",\"risk\":\"Low\",\"defaultSelected\":true,\"relativePath\":\"cache\"}]}]}");
             var bad = updater.ApplyForCdn(bytes, dest, "deadbeef", "cdn-test");
             bad.Success.Should().BeFalse();
             bad.ErrorCode.Should().Be("E_HASH");

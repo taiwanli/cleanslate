@@ -25,6 +25,16 @@ public sealed class PathSafetyPolicy
         @"C:\Users\Public\Videos\",
     ];
 
+    private static readonly string[] ProtectedExactRoots =
+    [
+        @"C:\Windows",
+        @"C:\Program Files",
+        @"C:\Program Files (x86)",
+        @"C:\ProgramData",
+        @"C:\Users",
+        @"C:\Users\Public",
+    ];
+
     /// <summary>Any path under these segments is protected (user content).</summary>
     private static readonly string[] ProtectedKnownFolderMarkers =
     [
@@ -53,14 +63,16 @@ public sealed class PathSafetyPolicy
             return PathProtectionLevel.Protected;
         }
 
-        var normalized = NormalizePath(pathOrKey);
-
-        if (IsProtectedRoot(normalized))
+        if (LooksLikeRegistryPath(pathOrKey))
         {
-            return PathProtectionLevel.Protected;
+            return RegistryPathGuard.IsProtected(pathOrKey)
+                ? PathProtectionLevel.Protected
+                : PathProtectionLevel.None;
         }
 
-        if (IsUserKnownFolder(normalized))
+        var normalized = NormalizePath(pathOrKey);
+
+        if (IsProtectedRoot(normalized) || IsUserKnownFolder(normalized))
         {
             return PathProtectionLevel.Protected;
         }
@@ -98,18 +110,36 @@ public sealed class PathSafetyPolicy
         return GetProtection(pathOrKey) != PathProtectionLevel.Protected;
     }
 
+    private static bool LooksLikeRegistryPath(string value)
+    {
+        var trimmed = value.TrimStart().Replace('/', '\\');
+        var idx = trimmed.IndexOf('\\');
+        var head = (idx < 0 ? trimmed : trimmed[..idx]).ToUpperInvariant();
+        return head is "HKLM" or "HKCU" or "HKCR" or "HKU" or "HKCC"
+            or "HKEY_LOCAL_MACHINE" or "HKEY_CURRENT_USER" or "HKEY_CLASSES_ROOT"
+            or "HKEY_USERS" or "HKEY_CURRENT_CONFIG";
+    }
+
     private static bool IsProtectedRoot(string normalized)
     {
+        foreach (var exact in ProtectedExactRoots)
+        {
+            if (normalized.Equals(exact, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
         foreach (var prefix in ProtectedRootPrefixes)
         {
-            if (normalized.StartsWith(NormalizePath(prefix), StringComparison.OrdinalIgnoreCase))
+            if (normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
         }
 
         // Drive root itself (C:\ or D:\)
-        if (normalized.Length == 3 && normalized[1] == ':' && normalized[2] == '\\')
+        if (normalized.Length == 3 && char.IsLetter(normalized[0]) && normalized[1] == ':' && normalized[2] == '\\')
         {
             return true;
         }
@@ -150,11 +180,21 @@ public sealed class PathSafetyPolicy
         return false;
     }
 
-    private static string NormalizePath(string path)
+    public static string NormalizePath(string path)
     {
         var p = path.Trim().Replace('/', '\\');
 
-        // Preserve UNC prefix (\\server\share) while collapsing other duplicate separators
+        // Extended-length prefix: \\?\C:\... → C:\...
+        if (p.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            p = p[4..];
+            if (p.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                p = @"\\" + p[4..];
+            }
+        }
+
+        // Preserve UNC prefix (\\server\share) while collapsing other duplicate separators.
         if (p.StartsWith(@"\\", StringComparison.Ordinal))
         {
             var rest = p[2..];
@@ -171,7 +211,53 @@ public sealed class PathSafetyPolicy
             p = p.Replace(@"\\", @"\", StringComparison.Ordinal);
         }
 
+        // Canonicalize . / .. / trailing dots & spaces so marker checks cannot be bypassed.
+        try
+        {
+            if (Path.IsPathFullyQualified(p))
+            {
+                p = Path.GetFullPath(p);
+            }
+        }
+        catch
+        {
+            // keep the lexical form; it is checked conservatively below
+        }
+
+        p = TrimSegmentPadding(p);
+
+        // Stored prefixes have no trailing slash except drive roots; normalize a trailing separator.
+        if (p.Length > 3 && p.EndsWith('\\'))
+        {
+            p = p.TrimEnd('\\');
+        }
+
         return p;
+    }
+
+    private static string TrimSegmentPadding(string path)
+    {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return path;
+        }
+
+        var parts = path.Split('\\');
+        for (var i = 1; i < parts.Length; i++)
+        {
+            if (parts[i].Length == 0)
+            {
+                continue;
+            }
+
+            var trimmed = parts[i].TrimEnd('.', ' ');
+            if (trimmed.Length > 0)
+            {
+                parts[i] = trimmed;
+            }
+        }
+
+        return string.Join('\\', parts);
     }
 }
 

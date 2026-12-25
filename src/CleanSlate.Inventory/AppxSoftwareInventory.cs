@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Text.Json;
 using CleanSlate.Core;
 
@@ -11,49 +12,83 @@ namespace CleanSlate.Inventory;
 [SupportedOSPlatform("windows")]
 public sealed class AppxSoftwareInventory
 {
+    private static readonly HashSet<string> KnownSystemPackages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.WindowsStore", "Microsoft.DesktopAppInstaller", "Microsoft.StorePurchaseApp",
+        "Microsoft.Windows.ShellExperienceHost", "Microsoft.Windows.StartMenuExperienceHost",
+        "Microsoft.Windows.Search", "Microsoft.Windows.Cortana", "Microsoft.AAD.BrokerPlugin",
+        "Microsoft.AccountsControl", "Microsoft.LockApp", "Microsoft.Windows.SecureAssessmentBrowser",
+        "Microsoft.Windows.SecHealthUI", "Microsoft.Windows.ContentDeliveryManager",
+        "Microsoft.Windows.Client.CBS", "Microsoft.Windows.Warp", "Microsoft.WindowsAppRuntime",
+        "Microsoft.VCLibs", "Microsoft.NET.Native.Framework", "Microsoft.NET.Native.Runtime",
+        "Microsoft.UI.Xaml", "Microsoft.Services.Store.Engagement", "Microsoft.Windows.Explorer",
+    };
+
     public IReadOnlyList<SoftwareEntry> Scan(CancellationToken cancellationToken = default)
     {
-        var results = new List<SoftwareEntry>();
-
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "powershell.exe",
-                Arguments = "-NoProfile -NonInteractive -Command \"Get-AppxPackage | Select-Object Name,PackageFullName,Publisher,Version,InstallLocation,IsFramework,NonRemovable | ConvertTo-Json -Depth 3\"",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-
-            using var process = Process.Start(psi);
-            if (process is null)
-            {
-                return results;
-            }
-
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit(30_000);
-            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
-            {
-                return results;
-            }
-
-            using var doc = JsonDocument.Parse(output);
-            foreach (var element in EnumeratePackages(doc.RootElement))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var entry = Map(element);
-                if (entry is not null)
-                {
-                    results.Add(entry);
-                }
-            }
+            return ScanAsync(cancellationToken).GetAwaiter().GetResult();
         }
         catch
         {
-            // Appx enumeration is best-effort
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<SoftwareEntry>> ScanAsync(CancellationToken cancellationToken)
+    {
+        var results = new List<SoftwareEntry>();
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = "-NoProfile -NonInteractive -Command \"[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-AppxPackage | Select-Object Name,PackageFullName,Publisher,Version,InstallLocation,IsFramework,NonRemovable | ConvertTo-Json -Depth 3\"",
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        using var process = Process.Start(psi);
+        if (process is null)
+        {
+            return results;
+        }
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            return results;
+        }
+
+        var output = await stdoutTask;
+        _ = await stderrTask;
+        if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(output))
+        {
+            return results;
+        }
+
+        using var doc = JsonDocument.Parse(output);
+        foreach (var element in EnumeratePackages(doc.RootElement))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = Map(element);
+            if (entry is not null)
+            {
+                results.Add(entry);
+            }
         }
 
         return results
@@ -91,8 +126,10 @@ public sealed class AppxSoftwareInventory
             return null;
         }
 
+        var packageFullName = (fullName ?? name).Replace("'", "''", StringComparison.Ordinal);
         var isFramework = Flag("IsFramework");
         var nonRemovable = Flag("NonRemovable");
+        var knownSystem = KnownSystemPackages.Contains(name);
         var riskTags = new List<string> { "Store" };
         if (isFramework)
         {
@@ -104,6 +141,11 @@ public sealed class AppxSoftwareInventory
             riskTags.Add("NoRemove");
         }
 
+        if (knownSystem)
+        {
+            riskTags.Add("SystemPackage");
+        }
+
         return new SoftwareEntry(
             Id: $"appx:{fullName ?? name}",
             DisplayName: name!,
@@ -111,11 +153,11 @@ public sealed class AppxSoftwareInventory
             Version: Name("Version"),
             Source: SoftwareSource.Store,
             InstallLocation: Name("InstallLocation"),
-            UninstallString: $"powershell -NoProfile -Command \"Remove-AppxPackage -Package '{fullName ?? name}'\"",
+            UninstallString: $"powershell -NoProfile -Command \"Remove-AppxPackage -Package '{packageFullName}'\"",
             EstimatedSize: 0,
             RiskTags: riskTags,
             CanSilentUninstall: true,
-            IsSystem: nonRemovable || isFramework);
+            IsSystem: nonRemovable || isFramework || knownSystem);
     }
 }
 

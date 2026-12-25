@@ -27,9 +27,20 @@ public sealed class ForceRemovalExecutor
         int removed = 0, skipped = 0, failed = 0;
         var details = new List<ForceRemovalItemResult>();
 
+        var normalizedAllowed = allowedPaths?
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.TrimStart().StartsWith("HK", StringComparison.OrdinalIgnoreCase)
+                ? RegistryPathGuard.Normalize(p)
+                : PathSafetyPolicy.NormalizePath(p))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         foreach (var target in plan.Targets)
         {
-            if (allowedPaths is not null && !allowedPaths.Contains(target.Path))
+            var normalizedTarget = target.Path.TrimStart().StartsWith("HK", StringComparison.OrdinalIgnoreCase)
+                ? RegistryPathGuard.Normalize(target.Path)
+                : PathSafetyPolicy.NormalizePath(target.Path);
+
+            if (normalizedAllowed is not null && !normalizedAllowed.Contains(normalizedTarget))
             {
                 skipped++;
                 details.Add(new ForceRemovalItemResult(target, "Skipped", "Not selected"));

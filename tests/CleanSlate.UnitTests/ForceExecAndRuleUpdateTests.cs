@@ -51,7 +51,7 @@ public class RulePackUpdaterTests
         Directory.CreateDirectory(dir);
         var src = Path.Combine(dir, "src.json");
         var dest = Path.Combine(dir, "dest.json");
-        File.WriteAllText(src, """{"schemaVersion":1,"rules":[]}""");
+        File.WriteAllText(src, """{"schemaVersion":1,"rules":[{"agentId":"test","displayName":"Test App","processNames":[],"pathPatterns":[],"layers":[{"name":"L1Cache","risk":"Low","defaultSelected":true,"relativePath":"cache"}]}]}""");
         try
         {
             var updater = new RulePackUpdater();

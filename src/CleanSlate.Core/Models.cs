@@ -49,7 +49,11 @@ public sealed record SoftwareEntry(
     long EstimatedSize,
     IReadOnlyList<string> RiskTags,
     bool CanSilentUninstall,
-    bool IsSystem);
+    bool IsSystem)
+{
+    /// <summary>Optional quiet uninstall command from the registry (kept separate to preserve positional construction).</summary>
+    public string? QuietUninstallString { get; init; }
+}
 
 public sealed record LeftoverItem(
     string Id,

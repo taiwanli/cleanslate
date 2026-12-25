@@ -14,7 +14,6 @@ public sealed class ProjectAgentResidualScanner
         ".codex",
         ".continue",
         ".aider",
-        ".github",
         ".codeium",
         ".windsurf",
         ".trae",
@@ -30,38 +29,69 @@ public sealed class ProjectAgentResidualScanner
             return items;
         }
 
-        foreach (var dir in Directory.EnumerateDirectories(workspaceRoot))
+        IEnumerable<string> directories;
+        IEnumerable<string> claudeFiles;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var name = Path.GetFileName(dir);
-            if (!Markers.Contains(name, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            items.Add(new LeftoverItem(
-                Id: $"proj:{dir}",
-                Kind: LeftoverKind.Folder,
-                PathOrKey: dir,
-                MatchReason: "Project-level agent config folder",
-                Confidence: 80,
-                Risk: RiskLevel.Medium,
-                DefaultSelected: false,
-                Recoverable: Recoverability.Quarantine));
+            directories = Directory.EnumerateDirectories(workspaceRoot);
+            claudeFiles = Directory.EnumerateFiles(workspaceRoot, "CLAUDE.md", SearchOption.TopDirectoryOnly);
+        }
+        catch
+        {
+            return items;
         }
 
-        foreach (var file in Directory.EnumerateFiles(workspaceRoot, "CLAUDE.md", SearchOption.TopDirectoryOnly))
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            items.Add(new LeftoverItem(
-                Id: $"proj:{file}",
-                Kind: LeftoverKind.File,
-                PathOrKey: file,
-                MatchReason: "Agent instruction file (keep unless user confirms)",
-                Confidence: 60,
-                Risk: RiskLevel.High,
-                DefaultSelected: false,
-                Recoverable: Recoverability.Quarantine));
+            foreach (var dir in directories)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(dir);
+                if (!Markers.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    continue;
+                }
+
+                items.Add(new LeftoverItem(
+                    Id: $"proj:{dir}",
+                    Kind: LeftoverKind.Folder,
+                    PathOrKey: dir,
+                    MatchReason: "Project-level agent config folder",
+                    Confidence: 80,
+                    Risk: RiskLevel.Medium,
+                    DefaultSelected: false,
+                    Recoverable: Recoverability.Quarantine));
+            }
+        }
+        catch
+        {
+            // ignore enumeration races
+        }
+
+        try
+        {
+            foreach (var file in claudeFiles)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                items.Add(new LeftoverItem(
+                    Id: $"proj:{file}",
+                    Kind: LeftoverKind.File,
+                    PathOrKey: file,
+                    MatchReason: "Agent instruction file (keep unless user confirms)",
+                    Confidence: 60,
+                    Risk: RiskLevel.High,
+                    DefaultSelected: false,
+                    Recoverable: Recoverability.Quarantine));
+            }
+        }
+        catch
+        {
+            // ignore enumeration races
         }
 
         return items;

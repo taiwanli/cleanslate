@@ -16,7 +16,9 @@ $publishArgs = @(
     "-r", $Runtime,
     "--self-contained", "true",
     "-p:PublishSingleFile=false",
-    "-p:IncludeNativeLibrariesForSelfExtract=true"
+    "-p:IncludeNativeLibrariesForSelfExtract=true",
+    "-p:DebugType=None",
+    "-p:DebugSymbols=false"
 )
 
 function Publish-One($project, $outDir) {

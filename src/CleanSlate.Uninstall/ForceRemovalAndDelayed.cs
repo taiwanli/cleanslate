@@ -1,4 +1,7 @@
 ﻿using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
+using CleanSlate.Core;
+using CleanSlate.Safety;
 using Microsoft.Win32;
 
 namespace CleanSlate.Uninstall;
@@ -9,16 +12,34 @@ namespace CleanSlate.Uninstall;
 [SupportedOSPlatform("windows")]
 public sealed class ForceRemovalPlanner
 {
+    private static readonly HashSet<string> UnsafeFolderHints = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Temp", "Tmp", "Programs", "Common Files", "Packages", "Microsoft", "Windows", "Google", "Apple", "Adobe",
+        "Mozilla", "JetBrains", "NVIDIA", "NVIDIA Corporation", "Intel", "AMD", "Realtek", "Oracle", "Docker",
+        "GitHub", "Valve", "Tencent", "Alibaba", "Baidu", "ByteDance", "Xiaomi", "Huawei", "Samsung",
+        "Logitech", "Dell", "HP", "Lenovo", "ASUS", "Steam",
+    };
+
     public ForceRemovalPlan Build(string nameOrPath, IEnumerable<string> extraHints, CancellationToken cancellationToken = default)
     {
         var hints = new List<string>();
         if (!string.IsNullOrWhiteSpace(nameOrPath))
         {
-            hints.Add(Path.GetFileNameWithoutExtension(nameOrPath.Trim().TrimEnd('\\')));
-            hints.Add(Path.GetFileName(nameOrPath.Trim().TrimEnd('\\')));
+            var trimmed = nameOrPath.Trim().TrimEnd('\\', '/');
+            var withoutExt = Path.GetFileNameWithoutExtension(trimmed);
+            var withExt = Path.GetFileName(trimmed);
+            if (IsSafeHint(withoutExt))
+            {
+                hints.Add(withoutExt);
+            }
+
+            if (IsSafeHint(withExt))
+            {
+                hints.Add(withExt);
+            }
         }
 
-        hints.AddRange(extraHints.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h.Trim()));
+        hints.AddRange(extraHints.Where(IsSafeHint).Select(h => h.Trim()));
         hints = hints.Distinct(StringComparer.OrdinalIgnoreCase).Where(h => h.Length >= 3).ToList();
 
         var targets = new List<ForceRemovalTarget>();
@@ -33,7 +54,7 @@ public sealed class ForceRemovalPlanner
                      Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
                  })
         {
-            if (!Directory.Exists(root))
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             {
                 continue;
             }
@@ -41,10 +62,22 @@ public sealed class ForceRemovalPlanner
             foreach (var hint in hints)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var dir = Path.Combine(root, hint);
-                if (Directory.Exists(dir))
+                if (UnsafeFolderHints.Contains(hint))
                 {
-                    targets.Add(new ForceRemovalTarget(ForceRemovalKind.Folder, dir, hint));
+                    continue;
+                }
+
+                var dir = Path.Combine(root, hint);
+                try
+                {
+                    if (Directory.Exists(dir) && !new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    {
+                        targets.Add(new ForceRemovalTarget(ForceRemovalKind.Folder, dir, hint));
+                    }
+                }
+                catch
+                {
+                    // skip inaccessible directory
                 }
 
                 var file = Path.Combine(root, hint + ".log");
@@ -55,54 +88,94 @@ public sealed class ForceRemovalPlanner
             }
         }
 
-        // Registry Software keys
+        // Registry Software keys (per-product keys only; never whole vendor/system containers)
         foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
         {
             foreach (var softPath in new[] { "SOFTWARE", @"SOFTWARE\WOW6432Node" })
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using var soft = hive.OpenSubKey(softPath);
-                if (soft is null)
+                try
                 {
-                    continue;
-                }
-
-                foreach (var vendor in soft.GetSubKeyNames())
-                {
-                    foreach (var hint in hints)
-                    {
-                        // Issue 009: exact or word-boundary only (avoid substring false positives)
-                        if (IsNameMatch(vendor, hint))
-                        {
-                            targets.Add(new ForceRemovalTarget(ForceRemovalKind.RegistryKey, $"{hive.Name}\\{softPath}\\{vendor}", hint));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Uninstall entries that look broken / matching name
-        using (var uninstall = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"))
-        {
-            if (uninstall is not null)
-            {
-                foreach (var sub in uninstall.GetSubKeyNames())
-                {
-                    using var key = uninstall.OpenSubKey(sub);
-                    var display = key?.GetValue("DisplayName") as string;
-                    if (display is null)
+                    using var soft = hive.OpenSubKey(softPath);
+                    if (soft is null)
                     {
                         continue;
                     }
 
-                    if (hints.Any(h => display.Contains(h, StringComparison.OrdinalIgnoreCase)))
+                    foreach (var vendor in soft.GetSubKeyNames())
                     {
-                        targets.Add(new ForceRemovalTarget(
-                            ForceRemovalKind.UninstallEntry,
-                            $@"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{sub}",
-                            display));
+                        foreach (var hint in hints)
+                        {
+                            // Issue 009: exact or word-boundary only (avoid substring false positives)
+                            if (!IsNameMatch(vendor, hint))
+                            {
+                                continue;
+                            }
+
+                            var rawPath = $"{hive.Name}\\{softPath}\\{vendor}";
+                            var normalized = RegistryPathGuard.Normalize(rawPath);
+                            if (RegistryPathGuard.IsProtected(normalized))
+                            {
+                                continue;
+                            }
+
+                            targets.Add(new ForceRemovalTarget(ForceRemovalKind.RegistryKey, normalized, hint));
+                        }
                     }
                 }
+                catch
+                {
+                    // skip inaccessible registry root
+                }
+            }
+        }
+
+        // Uninstall entries (HKLM/HKCU, 64-bit and WOW6432Node) whose display name matches
+        foreach (var (hive, basePath) in new[]
+                 {
+                     (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+                     (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+                     (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+                 })
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                using var uninstall = hive.OpenSubKey(basePath);
+                if (uninstall is null)
+                {
+                    continue;
+                }
+
+                var hiveShort = ReferenceEquals(hive, Registry.LocalMachine) ? "HKLM" : "HKCU";
+                foreach (var sub in uninstall.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using var key = uninstall.OpenSubKey(sub);
+                        var display = key?.GetValue("DisplayName") as string;
+                        if (string.IsNullOrWhiteSpace(display))
+                        {
+                            continue;
+                        }
+
+                        if (hints.Any(h => IsNameMatch(display, h)))
+                        {
+                            targets.Add(new ForceRemovalTarget(
+                                ForceRemovalKind.UninstallEntry,
+                                $@"{hiveShort}\{basePath}\{sub}",
+                                display));
+                        }
+                    }
+                    catch
+                    {
+                        // skip unreadable uninstall entry
+                    }
+                }
+            }
+            catch
+            {
+                // skip inaccessible uninstall root
             }
         }
 
@@ -110,6 +183,22 @@ public sealed class ForceRemovalPlanner
             Query: nameOrPath,
             Hints: hints,
             Targets: targets.DistinctBy(t => t.Path, StringComparer.OrdinalIgnoreCase).ToList());
+    }
+
+    private static bool IsSafeHint(string? hint)
+    {
+        if (string.IsNullOrWhiteSpace(hint))
+        {
+            return false;
+        }
+
+        var h = hint.Trim();
+        if (h is "." or "..")
+        {
+            return false;
+        }
+
+        return h.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) < 0;
     }
 
     private static bool IsNameMatch(string value, string hint)
@@ -124,10 +213,10 @@ public sealed class ForceRemovalPlanner
             return true;
         }
 
-        return System.Text.RegularExpressions.Regex.IsMatch(
+        return Regex.IsMatch(
             value,
-            "\\b" + System.Text.RegularExpressions.Regex.Escape(hint) + "\\b",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            "\\b" + Regex.Escape(hint) + "\\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 }
 
@@ -149,11 +238,29 @@ public sealed record ForceRemovalPlan(string Query, IReadOnlyList<string> Hints,
 [SupportedOSPlatform("windows")]
 public sealed class DelayedFileDeleter
 {
+    private readonly PathSafetyPolicy _policy = new();
+
     public bool ScheduleDelete(string path, bool isFolder = false)
     {
         try
         {
-            var normalized = path.Replace('/', '\\');
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return false;
+            }
+
+            var trimmed = path.Trim();
+            if (!Path.IsPathFullyQualified(trimmed) || trimmed.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var normalized = Path.GetFullPath(trimmed);
+            if (!_policy.IsDeletionAllowed(normalized))
+            {
+                return false;
+            }
+
             if (!File.Exists(normalized) && !Directory.Exists(normalized))
             {
                 return false;
@@ -162,13 +269,30 @@ public sealed class DelayedFileDeleter
             // Mark delete-on-reboot for files; folders need children first
             if (isFolder && Directory.Exists(normalized))
             {
+                var info = new DirectoryInfo(normalized);
+                if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    return false;
+                }
+
                 var any = false;
-                foreach (var file in Directory.EnumerateFiles(normalized, "*", SearchOption.AllDirectories))
+                var options = new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint,
+                };
+                foreach (var file in Directory.EnumerateFiles(normalized, "*", options))
                 {
                     any |= ScheduleFile(file);
                 }
 
                 return any;
+            }
+
+            if (isFolder)
+            {
+                return false;
             }
 
             return ScheduleFile(normalized);

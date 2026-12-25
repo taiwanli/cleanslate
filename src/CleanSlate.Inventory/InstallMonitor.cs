@@ -21,51 +21,75 @@ public sealed class InstallMonitor
         var scanRoots = (roots ?? DefaultRoots()).ToList();
         var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dirOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            MaxRecursionDepth = 3,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
+        var fileOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            MaxRecursionDepth = 3,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
 
         foreach (var root in scanRoots)
         {
-            if (!Directory.Exists(root))
+            ct.ThrowIfCancellationRequested();
+            if (files.Count >= 200_000)
+            {
+                break;
+            }
+
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             {
                 continue;
             }
 
-            foreach (var dir in Directory.EnumerateDirectories(root, "*", new EnumerationOptions
+            try
             {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                MaxRecursionDepth = 3,
-            }))
-            {
-                ct.ThrowIfCancellationRequested();
-                dirs.Add(dir);
-                if (files.Count > 200_000)
+                foreach (var dir in Directory.EnumerateDirectories(root, "*", dirOptions))
                 {
-                    break;
+                    ct.ThrowIfCancellationRequested();
+                    dirs.Add(dir);
+                    if (dirs.Count >= 200_000)
+                    {
+                        break;
+                    }
                 }
             }
-
-            foreach (var file in Directory.EnumerateFiles(root, "*", new EnumerationOptions
+            catch
             {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                MaxRecursionDepth = 3,
-            }))
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    var info = new FileInfo(file);
-                    files[file] = $"{info.Length}:{info.LastWriteTimeUtc.Ticks}";
-                }
-                catch
-                {
-                    // skip
-                }
+                // skip inaccessible or disappearing directories
+            }
 
-                if (files.Count > 200_000)
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(root, "*", fileOptions))
                 {
-                    break;
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var info = new FileInfo(file);
+                        files[file] = $"{info.Length}:{info.LastWriteTimeUtc.Ticks}";
+                    }
+                    catch
+                    {
+                        // skip file that vanished or is unreadable
+                    }
+
+                    if (files.Count >= 200_000)
+                    {
+                        break;
+                    }
                 }
+            }
+            catch
+            {
+                // skip inaccessible or disappearing files
             }
         }
 
@@ -79,14 +103,18 @@ public sealed class InstallMonitor
 
     public InstallDiff Diff(InstallSnapshot before, InstallSnapshot after)
     {
-        var addedFiles = after.Files.Keys.Where(k => !before.Files.ContainsKey(k)).ToList();
-        var removedFiles = before.Files.Keys.Where(k => !after.Files.ContainsKey(k)).ToList();
-        var changedFiles = before.Files
-            .Where(kv => after.Files.TryGetValue(kv.Key, out var v) && v != kv.Value)
+        var beforeFiles = before.Files ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var afterFiles = after.Files ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var beforeDirs = before.Directories ?? [];
+        var afterDirs = after.Directories ?? [];
+        var addedFiles = afterFiles.Keys.Where(k => !beforeFiles.ContainsKey(k)).ToList();
+        var removedFiles = beforeFiles.Keys.Where(k => !afterFiles.ContainsKey(k)).ToList();
+        var changedFiles = beforeFiles
+            .Where(kv => afterFiles.TryGetValue(kv.Key, out var v) && v != kv.Value)
             .Select(kv => kv.Key)
             .ToList();
-        var addedDirs = after.Directories.Where(d => !before.Directories.Contains(d)).ToList();
-        var removedDirs = before.Directories.Where(d => !after.Directories.Contains(d)).ToList();
+        var addedDirs = afterDirs.Where(d => !beforeDirs.Contains(d)).ToList();
+        var removedDirs = beforeDirs.Where(d => !afterDirs.Contains(d)).ToList();
 
         return new InstallDiff(
             BeforeLabel: before.Label,
@@ -101,19 +129,27 @@ public sealed class InstallMonitor
     public string Save(InstallSnapshot snapshot, string directory)
     {
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, $"snapshot-{Sanitize(snapshot.Label)}-{snapshot.Utc:yyyyMMddHHmmss}.json");
+        var safeLabel = Sanitize(snapshot.Label);
+        var path = Path.Combine(directory, $"snapshot-{safeLabel}-{snapshot.Utc:yyyyMMddHHmmss}.json");
         File.WriteAllText(path, JsonSerializer.Serialize(snapshot, Json), Encoding.UTF8);
         return path;
     }
 
     public InstallSnapshot? Load(string path)
     {
-        if (!File.Exists(path))
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return null;
+            }
+
+            return JsonSerializer.Deserialize<InstallSnapshot>(File.ReadAllText(path), Json);
+        }
+        catch
         {
             return null;
         }
-
-        return JsonSerializer.Deserialize<InstallSnapshot>(File.ReadAllText(path), Json);
     }
 
     private static IEnumerable<string> DefaultRoots()
@@ -127,12 +163,23 @@ public sealed class InstallMonitor
 
     private static string Sanitize(string s)
     {
+        if (string.IsNullOrWhiteSpace(s))
+        {
+            return "snapshot";
+        }
+
         foreach (var c in Path.GetInvalidFileNameChars())
         {
             s = s.Replace(c, '_');
         }
 
-        return s;
+        s = s.Trim().TrimEnd('.');
+        if (s.Length > 50)
+        {
+            s = s[..50];
+        }
+
+        return s.Length == 0 ? "snapshot" : s;
     }
 }
 

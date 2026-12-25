@@ -88,17 +88,30 @@ public sealed class AgentRuleLoader
                     continue;
                 }
 
-                // Enforce safety: L4/L5 never default-selected.
+                // Enforce safety: L4/L5 never default-selected and never downgraded below High risk.
                 var defaultSelected = layer.DefaultSelected;
-                if (IsCredentialOrModel(layer.Name) && defaultSelected)
+                var risk = Enum.TryParse<RiskLevel>(layer.Risk, ignoreCase: true, out var parsedRisk)
+                    ? parsedRisk
+                    : RiskLevel.High;
+
+                if (AgentLayerClassifier.IsCredentialOrModel(layer.Name))
                 {
-                    defaultSelected = false;
-                    errors.Add($"{r.AgentId}/{layer.Name}: defaultSelected forced to false for safety");
+                    if (defaultSelected)
+                    {
+                        defaultSelected = false;
+                        errors.Add($"{r.AgentId}/{layer.Name}: defaultSelected forced to false for safety");
+                    }
+
+                    if (risk is RiskLevel.Low or RiskLevel.Medium)
+                    {
+                        risk = RiskLevel.High;
+                        errors.Add($"{r.AgentId}/{layer.Name}: risk forced to High for safety");
+                    }
                 }
 
                 layers.Add(new AgentCleanupLayer(
                     Name: layer.Name,
-                    Risk: Enum.TryParse<RiskLevel>(layer.Risk, out var risk) ? risk : RiskLevel.Medium,
+                    Risk: risk,
                     DefaultSelected: defaultSelected,
                     Notes: layer.Notes,
                     RelativePath: layer.RelativePath));
@@ -121,7 +134,7 @@ public sealed class AgentRuleLoader
     }
 
     private static bool IsCredentialOrModel(string layerName) =>
-        layerName is "L4Credential" or "L5Model" or "L4" or "L5";
+        AgentLayerClassifier.IsCredentialOrModel(layerName);
 
     private sealed class AgentRulePackDto
     {

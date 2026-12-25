@@ -10,12 +10,14 @@ namespace CleanSlate.Leftover;
 /// </summary>
 public sealed class LeftoverScanner
 {
+    private static readonly PathSafetyPolicy Policy = new();
     private readonly PathMatcher _matcher = new();
 
     public IReadOnlyList<LeftoverItem> ScanDirectories(
         IEnumerable<string> rootDirectories,
         IEnumerable<string> nameHints,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int maxItems = 2000)
     {
         var hints = nameHints
             .Where(h => !string.IsNullOrWhiteSpace(h))
@@ -33,39 +35,77 @@ public sealed class LeftoverScanner
 
         foreach (var root in rootDirectories)
         {
-            if (!Directory.Exists(root))
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             {
                 continue;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-
-            foreach (var dir in EnumerateSafe(root, directories: true))
+            // Files directly under the scan root (e.g. %LOCALAPPDATA%\MyApp.log) are siblings of the first-level folders.
+            foreach (var file in EnumerateFilesSafe(root))
             {
+                if (items.Count >= maxItems)
+                {
+                    break;
+                }
+
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!MatchesAny(dir, hints))
-                {
-                    continue;
-                }
-
-                if (seen.Add(dir))
-                {
-                    items.Add(CreateItem(LeftoverKind.Folder, dir, hints));
-                }
-            }
-
-            foreach (var file in EnumerateSafe(root, directories: false))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!MatchesAny(file, hints))
-                {
-                    continue;
-                }
-
-                if (seen.Add(file))
+                if (MatchesAny(file, hints) && seen.Add(file))
                 {
                     items.Add(CreateItem(LeftoverKind.File, file, hints));
                 }
+            }
+
+            var stack = new Stack<string>();
+            PushSubdirectories(root, stack);
+
+            while (stack.Count > 0 && items.Count < maxItems)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var dir = stack.Pop();
+                try
+                {
+                    if (new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    {
+                        continue;
+                    }
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (MatchesAny(dir, hints))
+                {
+                    if (seen.Add(dir))
+                    {
+                        items.Add(CreateItem(LeftoverKind.Folder, dir, hints));
+                    }
+
+                    // Quarantining the folder covers its children; do not offer duplicate nested items.
+                    continue;
+                }
+
+                foreach (var file in EnumerateFilesSafe(dir))
+                {
+                    if (items.Count >= maxItems)
+                    {
+                        break;
+                    }
+
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!MatchesAny(file, hints))
+                    {
+                        continue;
+                    }
+
+                    if (seen.Add(file))
+                    {
+                        items.Add(CreateItem(LeftoverKind.File, file, hints));
+                    }
+                }
+
+                PushSubdirectories(dir, stack);
             }
         }
 
@@ -77,11 +117,10 @@ public sealed class LeftoverScanner
 
     private LeftoverItem CreateItem(LeftoverKind kind, string path, IReadOnlyList<string> hints)
     {
-        var policy = new PathSafetyPolicy();
-        var matched = hints.First(h => MatchesAny(path, [h]));
+        var matched = hints.First(h => Matches(h, path));
         var confidence = ComputeConfidence(path, matched);
-        var risk = policy.EvaluateRisk(path, kind, confidence);
-        var protection = policy.GetProtection(path);
+        var risk = Policy.EvaluateRisk(path, kind, confidence);
+        var protection = Policy.GetProtection(path);
 
         return new LeftoverItem(
             Id: $"{kind}:{path}",
@@ -90,7 +129,7 @@ public sealed class LeftoverScanner
             MatchReason: $"Name matches '{matched}'",
             Confidence: confidence,
             Risk: risk,
-            DefaultSelected: policy.CanDefaultSelect(risk, confidence),
+            DefaultSelected: Policy.CanDefaultSelect(risk, confidence),
             Recoverable: protection == PathProtectionLevel.Protected
                 ? Recoverability.None
                 : Recoverability.Quarantine);
@@ -104,7 +143,7 @@ public sealed class LeftoverScanner
             return 90;
         }
 
-        if (name.Contains(hint, StringComparison.OrdinalIgnoreCase))
+        if (HintMatcher.IsWordMatch(name, hint))
         {
             return 75;
         }
@@ -116,7 +155,7 @@ public sealed class LeftoverScanner
     {
         foreach (var hint in hints)
         {
-            if (_matcher.Matches(path, hint))
+            if (Matches(hint, path))
             {
                 return true;
             }
@@ -125,11 +164,40 @@ public sealed class LeftoverScanner
         return false;
     }
 
-    private static IEnumerable<string> EnumerateSafe(string root, bool directories)
+    private bool Matches(string hint, string path)
+    {
+        if (hint.Contains('*') || hint.Contains('\\') || hint.Contains('/'))
+        {
+            return _matcher.Matches(path, hint);
+        }
+
+        var name = Path.GetFileName(path.TrimEnd('\\')) ?? string.Empty;
+        return HintMatcher.IsWordMatch(name, hint);
+    }
+
+    private static void PushSubdirectories(string directory, Stack<string> stack)
+    {
+        try
+        {
+            foreach (var sub in Directory.EnumerateDirectories(directory, "*", new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint,
+            }))
+            {
+                stack.Push(sub);
+            }
+        }
+        catch
+        {
+            // ignore inaccessible folders
+        }
+    }
+
+    private static IEnumerable<string> EnumerateFilesSafe(string directory)
     {
         var option = new EnumerationOptions
         {
-            RecurseSubdirectories = true,
             IgnoreInaccessible = true,
             AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint,
         };
@@ -137,9 +205,7 @@ public sealed class LeftoverScanner
         IEnumerable<string> enumerable;
         try
         {
-            enumerable = directories
-                ? Directory.EnumerateDirectories(root, "*", option)
-                : Directory.EnumerateFiles(root, "*", option);
+            enumerable = Directory.EnumerateFiles(directory, "*", option).ToList();
         }
         catch
         {

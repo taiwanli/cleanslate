@@ -32,8 +32,8 @@ public sealed class BrowserExtensionInventory
         var hints = nameHints.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h.Trim()).ToList();
         return Scan().Where(e =>
             hints.Any(h =>
-                e.Name.Contains(h, StringComparison.OrdinalIgnoreCase)
-                || (e.ExtensionId?.Contains(h, StringComparison.OrdinalIgnoreCase) ?? false))).ToList();
+                HintMatcher.IsWordMatch(e.Name, h)
+                || string.Equals(e.ExtensionId, h, StringComparison.OrdinalIgnoreCase))).ToList();
     }
 
     private static IEnumerable<BrowserExtension> ScanChromium(string browser, string userData, CancellationToken ct)
@@ -43,7 +43,17 @@ public sealed class BrowserExtensionInventory
             yield break;
         }
 
-        foreach (var profile in Directory.EnumerateDirectories(userData))
+        List<string> profiles;
+        try
+        {
+            profiles = Directory.EnumerateDirectories(userData).ToList();
+        }
+        catch
+        {
+            yield break;
+        }
+
+        foreach (var profile in profiles)
         {
             var name = Path.GetFileName(profile);
             if (!name.StartsWith("Profile", StringComparison.OrdinalIgnoreCase) && !name.Equals("Default", StringComparison.OrdinalIgnoreCase))
@@ -57,14 +67,34 @@ public sealed class BrowserExtensionInventory
                 continue;
             }
 
-            foreach (var extIdDir in Directory.EnumerateDirectories(extRoot))
+            List<string> extensionDirs;
+            try
+            {
+                extensionDirs = Directory.EnumerateDirectories(extRoot).ToList();
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var extIdDir in extensionDirs)
             {
                 ct.ThrowIfCancellationRequested();
                 var extId = Path.GetFileName(extIdDir);
                 string? title = null;
                 string? version = null;
 
-                foreach (var verDir in Directory.EnumerateDirectories(extIdDir))
+                List<string> versionDirs;
+                try
+                {
+                    versionDirs = Directory.EnumerateDirectories(extIdDir).ToList();
+                }
+                catch
+                {
+                    versionDirs = [];
+                }
+
+                foreach (var verDir in versionDirs)
                 {
                     var manifest = Path.Combine(verDir, "manifest.json");
                     if (!File.Exists(manifest))
@@ -75,12 +105,12 @@ public sealed class BrowserExtensionInventory
                     try
                     {
                         using var doc = JsonDocument.Parse(File.ReadAllText(manifest));
-                        if (doc.RootElement.TryGetProperty("name", out var n))
+                        if (doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String)
                         {
                             title = n.GetString();
                         }
 
-                        if (doc.RootElement.TryGetProperty("version", out var v))
+                        if (doc.RootElement.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String)
                         {
                             version = v.GetString();
                         }
@@ -111,7 +141,17 @@ public sealed class BrowserExtensionInventory
             yield break;
         }
 
-        foreach (var profile in Directory.EnumerateDirectories(profilesRoot))
+        List<string> profiles;
+        try
+        {
+            profiles = Directory.EnumerateDirectories(profilesRoot).ToList();
+        }
+        catch
+        {
+            yield break;
+        }
+
+        foreach (var profile in profiles)
         {
             ct.ThrowIfCancellationRequested();
             var extensionsJson = Path.Combine(profile, "extensions.json");
@@ -132,29 +172,44 @@ public sealed class BrowserExtensionInventory
 
             using (doc)
             {
-                if (!doc.RootElement.TryGetProperty("addons", out var addons))
+                if (doc.RootElement.ValueKind != JsonValueKind.Object
+                    || !doc.RootElement.TryGetProperty("addons", out var addons)
+                    || addons.ValueKind != JsonValueKind.Array)
                 {
                     continue;
                 }
 
                 foreach (var addon in addons.EnumerateArray())
                 {
-                    if (!addon.TryGetProperty("id", out var idEl))
+                    if (addon.ValueKind != JsonValueKind.Object || !addon.TryGetProperty("id", out var idEl)
+                        || idEl.ValueKind != JsonValueKind.String)
                     {
                         continue;
                     }
 
                     var id = idEl.GetString() ?? "?";
-                    var name = addon.TryGetProperty("defaultLocale", out var loc)
-                               && loc.TryGetProperty("name", out var n) ? n.GetString() ?? id : id;
-                    var path = addon.TryGetProperty("path", out var p) ? p.GetString() : null;
+                    var name = id;
+                    if (addon.TryGetProperty("defaultLocale", out var loc)
+                        && loc.ValueKind == JsonValueKind.Object
+                        && loc.TryGetProperty("name", out var n)
+                        && n.ValueKind == JsonValueKind.String)
+                    {
+                        name = n.GetString() ?? id;
+                    }
+
+                    var path = addon.TryGetProperty("path", out var p) && p.ValueKind == JsonValueKind.String
+                        ? p.GetString()
+                        : null;
+                    var addonVersion = addon.TryGetProperty("version", out var ver) && ver.ValueKind == JsonValueKind.String
+                        ? ver.GetString()
+                        : null;
 
                     yield return new BrowserExtension(
                         Browser: "Firefox",
                         Profile: Path.GetFileName(profile),
                         ExtensionId: id,
                         Name: name,
-                        Version: addon.TryGetProperty("version", out var ver) ? ver.GetString() : null,
+                        Version: addonVersion,
                         InstallPath: path);
                 }
             }

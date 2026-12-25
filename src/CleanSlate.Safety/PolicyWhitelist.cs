@@ -28,7 +28,7 @@ public sealed class PolicyWhitelist
                 var doc = JsonSerializer.Deserialize<PolicyDocument>(File.ReadAllText(path), Json);
                 if (doc is not null)
                 {
-                    service.Document = doc;
+                    service.Document = Normalize(doc);
                 }
             }
             catch
@@ -42,14 +42,22 @@ public sealed class PolicyWhitelist
 
     public void Save(string? path = null)
     {
-        path ??= DefaultPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(Document, Json), Encoding.UTF8);
+        path = Path.GetFullPath(path ?? DefaultPath());
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(Document, Json), Encoding.UTF8);
+        File.Move(temp, path, overwrite: true);
     }
 
     public bool IsSoftwareAllowed(string displayName)
     {
-        if (Document.DenySoftwareNames.Any(d => displayName.Contains(d, StringComparison.OrdinalIgnoreCase)))
+        var name = displayName ?? string.Empty;
+        if (Document.DenySoftwareNames.Any(d => !string.IsNullOrWhiteSpace(d) && name.Contains(d, StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
@@ -59,15 +67,61 @@ public sealed class PolicyWhitelist
             return true;
         }
 
-        return Document.AllowSoftwareNames.Any(a => displayName.Contains(a, StringComparison.OrdinalIgnoreCase));
+        return Document.AllowSoftwareNames.Any(a => !string.IsNullOrWhiteSpace(a) && name.Contains(a, StringComparison.OrdinalIgnoreCase));
     }
 
     public bool IsPathBlocked(string path)
     {
-        var p = path.Replace('/', '\\');
-        foreach (var pattern in Document.BlockedPathPatterns)
+        if (string.IsNullOrWhiteSpace(path))
         {
-            if (p.Contains(pattern.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase))
+            return false;
+        }
+
+        var p = PathSafetyPolicy.NormalizePath(path);
+        foreach (var rawPattern in Document.BlockedPathPatterns)
+        {
+            if (string.IsNullOrWhiteSpace(rawPattern))
+            {
+                continue;
+            }
+
+            var trimmed = rawPattern.Trim().Replace('/', '\\');
+            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal)
+                && !trimmed.StartsWith(@"\\?\", StringComparison.Ordinal)
+                && trimmed.Length > 2 && trimmed[2] != '\\')
+            {
+                // UNC pattern — keep lexical form.
+                if (p.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (trimmed.Length >= 3 && char.IsLetter(trimmed[0]) && trimmed[1] == ':' && trimmed[2] == '\\')
+            {
+                var endsWithSep = trimmed.EndsWith('\\');
+                var np = PathSafetyPolicy.NormalizePath(trimmed);
+                if (np.Length == 3 && char.IsLetter(np[0]) && np[1] == ':' && np[2] == '\\'
+                    && p.StartsWith(np, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (p.Equals(np, StringComparison.OrdinalIgnoreCase)
+                    || p.StartsWith(np + "\\", StringComparison.OrdinalIgnoreCase)
+                    || p.Contains("\\" + np + "\\", StringComparison.OrdinalIgnoreCase)
+                    || (!endsWithSep && p.Contains(np, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            // Marker patterns such as "\Desktop\" or "OneDrive\".
+            if (p.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -75,6 +129,13 @@ public sealed class PolicyWhitelist
 
         return false;
     }
+
+    private static PolicyDocument Normalize(PolicyDocument doc) => new(
+        BlockedPathPatterns: doc.BlockedPathPatterns ?? [],
+        AllowSoftwareNames: doc.AllowSoftwareNames ?? [],
+        DenySoftwareNames: doc.DenySoftwareNames ?? [],
+        AllowBatchUninstall: doc.AllowBatchUninstall,
+        AllowRegistryDelete: doc.AllowRegistryDelete);
 
     private static string DefaultPath() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CleanSlate", "policy.json");

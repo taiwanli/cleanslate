@@ -91,6 +91,10 @@ public partial class MainWindow : Window
     private void BtnOrphans_Click(object sender, RoutedEventArgs e)
     {
         _viewModel.ScanOrphans();
+        if (NavDeep is not null) NavDeep.IsChecked = true;
+        ShowPage("Deep");
+        ResetPipeline();
+        UpdateConfirmBar();
     }
 
     private void BtnDeepAgent_Click(object sender, RoutedEventArgs e)
@@ -99,7 +103,7 @@ public partial class MainWindow : Window
         _viewModel.NavigateAgentItemsToReview();
     }
 
-    private void BtnUninstall_Click(object sender, RoutedEventArgs e)
+    private async void BtnUninstall_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as Button)?.DataContext is not SoftwareItemViewModel item) return;
         if (item.IsSystem)
@@ -107,14 +111,32 @@ public partial class MainWindow : Window
             MessageBox.Show("系统组件受保护，无法卸载。", "简卸", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+
         var related = _viewModel.ListRelatedProcesses(item);
-        var processMsg = related.Count == 0
-            ? "未检测到相关运行中进程。"
-            : "相关进程：\n" + string.Join("\n", related.Select(p => $"  [{p.Id}] {p.Name}")) + "\n\n卸载前关闭它们？\n是=关闭，否=保持运行，取消=中止。";
-        var confirm = MessageBox.Show("卸载「" + item.DisplayName + "」？\n卸载后可自动扫描残留。\n\n" + processMsg, "卸载",
-            related.Count == 0 ? MessageBoxButton.YesNo : MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-        if (confirm == MessageBoxResult.Cancel || confirm != MessageBoxResult.Yes) return;
-        var message = _viewModel.RunUninstallWithProcessConfirm(item, related.Count > 0 ? related : Array.Empty<RelatedProcess>());
+        MessageBoxResult confirm;
+        if (related.Count == 0)
+        {
+            confirm = MessageBox.Show(
+                "卸载「" + item.DisplayName + "」？\n卸载后可自动扫描残留。\n\n未检测到相关运行中进程。",
+                "卸载", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+        else
+        {
+            var processMsg = "相关进程：\n"
+                             + string.Join("\n", related.Select(p => $"  [{p.Id}] {p.Name}"))
+                             + "\n\n卸载前关闭它们？\n是=关闭，否=保持运行，取消=中止。";
+            confirm = MessageBox.Show(
+                "卸载「" + item.DisplayName + "」？\n卸载后可自动扫描残留。\n\n" + processMsg,
+                "卸载", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (confirm == MessageBoxResult.Cancel) return;
+        }
+
+        // Yes closes the listed processes; No keeps them running and continues.
+        var toClose = related.Count > 0 && confirm == MessageBoxResult.Yes
+            ? related
+            : Array.Empty<RelatedProcess>();
+        var message = await _viewModel.RunUninstallWithProcessConfirmAsync(item, toClose);
         MessageBox.Show(message, "结果", MessageBoxButton.OK, MessageBoxImage.Information);
         if (item.Entry is not null)
         {
@@ -149,7 +171,7 @@ public partial class MainWindow : Window
         }
         if (Step2 is not null) Step2.Foreground = (Brush)FindResource("AccentBrush");
         var status = _viewModel.RunCleanup();
-        ShowComplete("清理完成", status + "\n14 天内可在「设置 · 安全与恢复」一键恢复。");
+        ShowComplete("清理完成", status + "\n已备份到隔离区，可在「设置 · 安全与恢复」尝试恢复。");
     }
 
     private void BtnBatch_Click(object sender, RoutedEventArgs e)
@@ -209,10 +231,21 @@ public partial class MainWindow : Window
             _viewModel.StatusText = "请先生成痕迹列表";
             return;
         }
-        if (MessageBox.Show("强制清理 " + _lastForcePlan.Targets.Count + " 个痕迹？", "强制卸载", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+
+        var preview = string.Join("\n", _lastForcePlan.Targets.Take(20).Select(t => "  " + t.Kind + ": " + t.Path));
+        if (_lastForcePlan.Targets.Count > 20)
+        {
+            preview += $"\n  … 其余 {_lastForcePlan.Targets.Count - 20} 项";
+        }
+
+        if (MessageBox.Show(
+                "将处理以下 " + _lastForcePlan.Targets.Count + " 个痕迹（文件/文件夹进入隔离区，注册表先备份）：\n\n"
+                + preview + "\n\n确认继续？",
+                "强制卸载", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
         {
             return;
         }
+
         MessageBox.Show(_viewModel.ExecuteForceRemoval(_lastForcePlan), "结果", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 

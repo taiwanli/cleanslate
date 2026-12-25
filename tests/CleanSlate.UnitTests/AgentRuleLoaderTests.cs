@@ -90,13 +90,6 @@ public class AgentRuleLoaderTests
             dir = Path.GetFullPath(Path.Combine(dir, ".."));
         }
 
-        // Fallback: relative from workspace known path
-        var fallback = @"C:\Users\Administrator\XiaomiMiMoProjects\.mimo-sessions\2026\09\27\windows-agent-agent\CleanSlate\docs\api\agent-rules.sample.json";
-        if (File.Exists(fallback))
-        {
-            return fallback;
-        }
-
         throw new FileNotFoundException("agent-rules.sample.json not found");
     }
 }
