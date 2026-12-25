@@ -290,4 +290,7 @@ public sealed record AgentCleanupResult(
     int Processed,
     int Deleted,
     int Skipped,
-    IReadOnlyList<string> Errors);
+    IReadOnlyList<string> Errors)
+{
+    public string? BackupPath { get; init; }
+}

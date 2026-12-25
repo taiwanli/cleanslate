@@ -11,7 +11,7 @@ using CleanSlate.Uninstall;
 namespace CleanSlate.App.Services;
 
 /// <summary>
-/// Orchestrates inventory 鈫?uninstall 鈫?leftover scan 鈫?quarantine 鈫?undo log 鈫?report.
+/// Orchestrates inventory, uninstall, leftover scan, quarantine, undo log and report export.
 /// </summary>
 public sealed class CleanupWorkflowService
 {
@@ -19,9 +19,9 @@ public sealed class CleanupWorkflowService
         helperExePath: Path.Combine(AppContext.BaseDirectory, "CleanSlate.ElevatedHelper.exe"));
 
     private readonly CleanupReportExporter _reportExporter = new();
-    private readonly UndoLogService _undoLog = new();
+    private readonly UndoLogService _undoLog;
     private readonly HistoryStore _history = new();
-    private readonly QuarantineRestorer _restorer = new();
+    private readonly QuarantineRestorer _restorer;
     private readonly AgentRuleLoader _agentLoader = new();
     private readonly AgentCleanupPlanner _agentPlanner = new();
     private readonly ProjectAgentResidualScanner _projectAgentScanner = new();
@@ -34,9 +34,30 @@ public sealed class CleanupWorkflowService
     private readonly SoftwareRelocator _relocator = new();
     private readonly PolicyWhitelist _policy = PolicyWhitelist.Load();
     private readonly RulePackUpdater _ruleUpdater = new();
+    private readonly UninstallSnapshotTracker _snapshotTracker = new();
+    private readonly QuarantineManager _quarantineManager;
+    private readonly StartupItemManager _startupManager;
+    private readonly AgentBackupService _agentBackup;
+    private readonly string? _reportDirectory;
     private RulePackWatcher? _ruleWatcher;
     private string? _ruleWatcherPath;
     private InstallSnapshot? _monitorBefore;
+
+    public CleanupWorkflowService(
+        string? quarantineRoot = null,
+        string? undoRoot = null,
+        string? reportDirectory = null,
+        string? startupRoot = null,
+        string? agentBackupRoot = null)
+    {
+        var quarantine = new QuarantineService(quarantineRoot);
+        _quarantineManager = new QuarantineManager(quarantine);
+        _restorer = new QuarantineRestorer(quarantine);
+        _undoLog = new UndoLogService(undoRoot);
+        _startupManager = new StartupItemManager(startupRoot);
+        _agentBackup = new AgentBackupService(agentBackupRoot);
+        _reportDirectory = reportDirectory is null ? null : Path.GetFullPath(reportDirectory);
+    }
 
     public event Action<AgentRuleLoadResult>? AgentRulesReloaded;
 
@@ -46,6 +67,8 @@ public sealed class CleanupWorkflowService
 
     public QuarantineRestorer Restorer => _restorer;
 
+    public QuarantineManager Quarantine => _quarantineManager;
+
     public DelayedFileDeleter DelayedDeleter => _delayedDeleter;
 
     public ForceRemovalPlanner ForceRemoval => _forceRemoval;
@@ -54,18 +77,24 @@ public sealed class CleanupWorkflowService
 
     public PolicyWhitelist Policy => _policy;
 
+    public AgentRuleLoader Loader => _agentLoader;
+
     [SupportedOSPlatform("windows")]
-    public IReadOnlyList<SoftwareEntry> LoadSoftware(bool includeStore = true, bool includeHidden = false, bool includePortable = false)
+    public IReadOnlyList<SoftwareEntry> LoadSoftware(bool includeStore = true, bool includeHidden = false, bool includePortable = false, CancellationToken ct = default)
     {
         var inventory = new CompositeSoftwareInventory();
-        var items = inventory.Scan(includeStore, includeHidden).ToList();
+        var items = inventory.Scan(includeStore, includeHidden, ct).ToList();
 
         if (includePortable)
         {
             try
             {
                 var portable = new PortableSoftwareInventory();
-                items.AddRange(portable.Scan(items.Select(i => i.DisplayName), max: 30));
+                items.AddRange(portable.Scan(items.Select(i => i.DisplayName), max: 30, cancellationToken: ct));
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {
@@ -77,7 +106,24 @@ public sealed class CleanupWorkflowService
     }
 
     [SupportedOSPlatform("windows")]
-    public IReadOnlyList<StartupItem> LoadStartupItems() => new StartupItemInventory().Scan();
+    public IReadOnlyList<SoftwareEntry> LoadPortableSoftware(IEnumerable<string> knownNames, CancellationToken ct = default)
+    {
+        try
+        {
+            return new PortableSoftwareInventory().Scan(knownNames, max: 30, cancellationToken: ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    public IReadOnlyList<StartupItem> LoadStartupItems(CancellationToken ct = default) => new StartupItemInventory().Scan(ct);
 
     [SupportedOSPlatform("windows")]
     public IReadOnlyList<StartupItem> StartupFor(SoftwareEntry entry)
@@ -85,6 +131,38 @@ public sealed class CleanupWorkflowService
         // Use only the product display name; publisher hints match unrelated products from the same vendor.
         return new StartupItemInventory().ForSoftware([entry.DisplayName]);
     }
+
+    [SupportedOSPlatform("windows")]
+    public UninstallImpact BuildUninstallImpact(SoftwareEntry entry)
+    {
+        var nameHints = new[] { entry.DisplayName };
+        var advanced = new AdvancedLeftoverScanner();
+        return new UninstallImpact(
+            Software: entry,
+            Processes: FindRelatedProcesses(entry),
+            StartupItems: StartupFor(entry),
+            Services: advanced.ScanServices(nameHints),
+            ScheduledTasks: advanced.ScanScheduledTasks(nameHints),
+            BrowserExtensions: BrowserExtensionsFor(entry.DisplayName));
+    }
+
+    [SupportedOSPlatform("windows")]
+    public IReadOnlyList<StartupItem> ListStartupItems(CancellationToken ct = default)
+    {
+        var disabled = _startupManager.ListDisabled();
+        return new StartupItemInventory().Scan(ct)
+            .Where(s => !disabled.Any(d => string.Equals(d.RegistryPath, s.RegistryPath, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    [SupportedOSPlatform("windows")]
+    public IReadOnlyList<DisabledStartupItem> ListDisabledStartupItems() => _startupManager.ListDisabled();
+
+    [SupportedOSPlatform("windows")]
+    public StartupOperationResult DisableStartupItem(StartupItem item) => _startupManager.Disable(item);
+
+    [SupportedOSPlatform("windows")]
+    public StartupOperationResult RestoreStartupItem(string id) => _startupManager.Restore(id);
 
     /// <summary>List processes that would be closed (issue 006) — never auto-kill.</summary>
     public IReadOnlyList<RelatedProcess> FindRelatedProcesses(SoftwareEntry entry)
@@ -160,6 +238,85 @@ public sealed class CleanupWorkflowService
     public Task<BatchUninstallSummary> BatchUninstallAsync(IReadOnlyList<SoftwareEntry> targets, bool silent = true, CancellationToken ct = default) =>
         _batchUninstall.RunAsync(targets, silent, ct);
 
+    /// <summary>
+    /// Full trusted-uninstall loop: capture a bounded before snapshot, run the uninstaller,
+    /// capture an after snapshot, then merge snapshot evidence with name-based leftover scans.
+    /// Snapshot failure never blocks the uninstall itself.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    public async Task<UninstallWithSnapshotResult> UninstallWithSnapshotAsync(
+        SoftwareEntry entry,
+        bool silent = false,
+        bool elevate = true,
+        IEnumerable<RelatedProcess>? processesToClose = null,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+    {
+        IReadOnlyList<string> roots;
+        try
+        {
+            roots = UninstallSnapshotTracker.PlanRoots(entry);
+        }
+        catch
+        {
+            roots = [];
+        }
+
+        InstallSnapshot? before = null;
+        var snapshotRootsCaptured = roots.Count > 0;
+        if (snapshotRootsCaptured)
+        {
+            try
+            {
+                progress?.Report("正在记录卸载前快照…");
+                before = await Task.Run(() => _snapshotTracker.Capture("uninstall-before", roots, ct), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return new UninstallWithSnapshotResult(
+                    new UninstallResult(false, -1, UninstallKind.Unknown, "E_CANCELLED", silent, TimeSpan.Zero),
+                    [], UninstallResidualEvidence.None("已取消：未执行卸载"));
+            }
+            catch (Exception ex)
+            {
+                before = null;
+                progress?.Report("卸载前快照失败，继续卸载：" + ex.Message);
+            }
+        }
+
+        progress?.Report("正在运行卸载程序…");
+        var result = await UninstallAsync(entry, silent, elevate, processesToClose, ct).ConfigureAwait(false);
+        if (!result.Success)
+        {
+            return new UninstallWithSnapshotResult(result, [], UninstallResidualEvidence.None("卸载未成功，未执行残留扫描"));
+        }
+
+        progress?.Report("正在扫描残留并对比卸载后快照…");
+        var scanned = await Task.Run(() => ScanLeftovers(entry), ct).ConfigureAwait(false);
+
+        UninstallResidualEvidence evidence;
+        if (before is not null && roots.Count > 0)
+        {
+            try
+            {
+                var after = await Task.Run(() => _snapshotTracker.Capture("uninstall-after", roots, ct), ct).ConfigureAwait(false);
+                evidence = _snapshotTracker.Analyze(entry, before, after, ct);
+            }
+            catch (Exception ex)
+            {
+                evidence = UninstallResidualEvidence.None("卸载后快照失败：" + ex.Message);
+            }
+        }
+        else
+        {
+            evidence = UninstallResidualEvidence.None("未找到可快照的安装目录或数据目录，仅使用名称扫描");
+        }
+
+        var merged = UninstallSnapshotTracker.MergeWithScan(scanned, evidence.Leftovers);
+        progress?.Report(evidence.Summary);
+        return new UninstallWithSnapshotResult(result, merged, evidence);
+    }
+
     public IReadOnlyList<LeftoverItem> ScanLeftovers(SoftwareEntry entry)
     {
         var fsScanner = new LeftoverScanner();
@@ -186,7 +343,7 @@ public sealed class CleanupWorkflowService
     [SupportedOSPlatform("windows")]
     public CleanupSummary Clean(IReadOnlyList<LeftoverItem> items, string jobId, string? targetName = null)
     {
-        var quarantine = new QuarantineService();
+        var quarantine = new QuarantineService(_quarantineManager.Root);
         var policy = new PathSafetyPolicy();
         var reportItems = new List<CleanupReportItem>();
         int quarantined = 0, skipped = 0, failed = 0;
@@ -629,22 +786,42 @@ public sealed class CleanupWorkflowService
     public IReadOnlyList<AgentLayerItem> PlanAgentLayers(AgentCleanupRule rule) =>
         _agentPlanner.BuildPlan(rule);
 
-    public AgentCleanupResult CleanAgentLayers(IEnumerable<AgentLayerItem> layers, string jobId)
+    public AgentBackupResult BackupAgentLayers(IEnumerable<AgentLayerItem> layers, string jobId) =>
+        _agentBackup.CreateBackup(layers, jobId);
+
+    /// <summary>
+    /// Clean Agent layers. L4/L5 credential/model layers are skipped unless the caller passes
+    /// both an explicit confirmation flag and an existing backup archive path.
+    /// </summary>
+    public AgentCleanupResult CleanAgentLayers(
+        IEnumerable<AgentLayerItem> layers,
+        string jobId,
+        bool allowSensitiveConfirmed = false,
+        string? backupPath = null)
     {
-        var quarantine = new QuarantineService();
+        var layerList = layers.ToList();
+        var quarantine = new QuarantineService(_quarantineManager.Root);
         int processed = 0, deleted = 0, skipped = 0;
         var errors = new List<string>();
         var reportItems = new List<CleanupReportItem>();
-        _undoLog.BeginJob(jobId, "Agent", layers.FirstOrDefault()?.DisplayName);
+        _undoLog.BeginJob(jobId, "Agent", layerList.FirstOrDefault()?.DisplayName);
 
-        foreach (var layer in layers)
+        var backupReady = allowSensitiveConfirmed
+                          && !string.IsNullOrWhiteSpace(backupPath)
+                          && File.Exists(backupPath);
+
+        foreach (var layer in layerList)
         {
             processed++;
-            if (AgentLayerClassifier.IsCredentialOrModel(layer.LayerName))
+            var sensitive = AgentLayerClassifier.IsCredentialOrModel(layer.LayerName);
+            if (sensitive && !backupReady)
             {
                 skipped++;
-                reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Skipped", layer.Notes, "L4/L5 require explicit extra confirmation"));
-                _undoLog.Append(jobId, new UndoLogEntry("Skip", layer.TargetPath, layer.Risk, "L4/L5 skipped", null, layer.Notes, DateTime.UtcNow));
+                var reason = allowSensitiveConfirmed
+                    ? "L4/L5 require an existing exported backup archive"
+                    : "L4/L5 require explicit second confirmation";
+                reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Skipped", layer.Notes, reason));
+                _undoLog.Append(jobId, new UndoLogEntry("Skip", layer.TargetPath, layer.Risk, reason, null, layer.Notes, DateTime.UtcNow));
                 continue;
             }
 
@@ -662,6 +839,7 @@ public sealed class CleanupWorkflowService
                 continue;
             }
 
+            var backupNote = sensitive ? "backup=" + backupPath : null;
             try
             {
                 if (File.Exists(layer.TargetPath))
@@ -670,8 +848,8 @@ public sealed class CleanupWorkflowService
                     if (r.Success)
                     {
                         deleted++;
-                        reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Quarantined", r.Record?.QuarantinePath));
-                        _undoLog.Append(jobId, new UndoLogEntry("QuarantineFile", layer.TargetPath, layer.Risk, "Quarantined", r.Record?.QuarantinePath, null, DateTime.UtcNow));
+                        reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Quarantined", backupNote ?? r.Record?.QuarantinePath));
+                        _undoLog.Append(jobId, new UndoLogEntry("QuarantineFile", layer.TargetPath, layer.Risk, "Quarantined", r.Record?.QuarantinePath, backupNote, DateTime.UtcNow));
                     }
                     else
                     {
@@ -681,14 +859,15 @@ public sealed class CleanupWorkflowService
                 }
                 else if (Directory.Exists(layer.TargetPath)
                          && (layer.LayerName.Contains("Cache", StringComparison.OrdinalIgnoreCase)
-                             || layer.LayerName.Equals("L2Session", StringComparison.OrdinalIgnoreCase)))
+                             || layer.LayerName.Equals("L2Session", StringComparison.OrdinalIgnoreCase)
+                             || sensitive))
                 {
                     var r = quarantine.QuarantineFolder(layer.TargetPath, jobId, layer.LayerName);
                     if (r.Success)
                     {
                         deleted++;
-                        reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Quarantined", r.Record?.QuarantinePath));
-                        _undoLog.Append(jobId, new UndoLogEntry("QuarantineFolder", layer.TargetPath, layer.Risk, "Quarantined", r.Record?.QuarantinePath, null, DateTime.UtcNow));
+                        reportItems.Add(new CleanupReportItem("Agent:" + layer.LayerName, layer.TargetPath, layer.Risk, "Quarantined", backupNote ?? r.Record?.QuarantinePath));
+                        _undoLog.Append(jobId, new UndoLogEntry("QuarantineFolder", layer.TargetPath, layer.Risk, "Quarantined", r.Record?.QuarantinePath, backupNote, DateTime.UtcNow));
                     }
                     else
                     {
@@ -717,7 +896,7 @@ public sealed class CleanupWorkflowService
             JobId: jobId,
             UtcTimestamp: DateTime.UtcNow,
             Mode: "Agent",
-            TargetName: layers.FirstOrDefault()?.DisplayName,
+            TargetName: layerList.FirstOrDefault()?.DisplayName,
             QuarantineRoot: quarantine.Root,
             Succeeded: deleted,
             Skipped: skipped,
@@ -727,7 +906,7 @@ public sealed class CleanupWorkflowService
         _reportExporter.ExportJson(report, ReportDirectory());
         _reportExporter.ExportHtml(report, ReportDirectory());
 
-        return new AgentCleanupResult(processed, deleted, skipped, errors);
+        return new AgentCleanupResult(processed, deleted, skipped, errors) { BackupPath = backupPath };
     }
 
     /// <summary>Software health check (S3) — aggregates safe leftovers, agent caches, old apps.</summary>
@@ -913,8 +1092,8 @@ public sealed class CleanupWorkflowService
         return roots;
     }
 
-    private static string ReportDirectory() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CleanSlate", "reports");
+    private string ReportDirectory() =>
+        _reportDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CleanSlate", "reports");
 
     private static CleanupReportItem ToReportItem(LeftoverItem item, string outcome, string? message) =>
         new(item.Kind.ToString(), item.PathOrKey, item.Risk, outcome, item.MatchReason, message);
@@ -930,3 +1109,20 @@ public sealed record CleanupSummary(
 
 
 public sealed record HealthCheckResult(int SoftwareCount, int AgentCachePaths, long AgentCacheBytes, IReadOnlyList<LeftoverItem> RecommendedItems, int SafeCount, int ReviewCount);
+
+public sealed record UninstallWithSnapshotResult(
+    UninstallResult Uninstall,
+    IReadOnlyList<LeftoverItem> Leftovers,
+    UninstallResidualEvidence Evidence);
+
+public sealed record UninstallImpact(
+    SoftwareEntry Software,
+    IReadOnlyList<RelatedProcess> Processes,
+    IReadOnlyList<StartupItem> StartupItems,
+    IReadOnlyList<LeftoverItem> Services,
+    IReadOnlyList<LeftoverItem> ScheduledTasks,
+    IReadOnlyList<BrowserExtension> BrowserExtensions)
+{
+    public int TotalReferences =>
+        Processes.Count + StartupItems.Count + Services.Count + ScheduledTasks.Count + BrowserExtensions.Count;
+}

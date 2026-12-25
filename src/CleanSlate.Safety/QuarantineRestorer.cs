@@ -24,6 +24,72 @@ public sealed class QuarantineRestorer
             : QuarantineRestoreResult.Fail(quarantinePath, "E_RESTORE_FAILED");
     }
 
+    /// <summary>Restore one quarantined file or folder identified by its stored payload path.</summary>
+    public QuarantineRestoreResult RestoreItem(string quarantinePath)
+    {
+        if (string.IsNullOrWhiteSpace(quarantinePath))
+        {
+            return QuarantineRestoreResult.Fail(quarantinePath ?? string.Empty, "E_PATH");
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(quarantinePath);
+        }
+        catch (Exception ex)
+        {
+            return QuarantineRestoreResult.Fail(quarantinePath, ex.Message);
+        }
+
+        var itemDir = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrWhiteSpace(itemDir))
+        {
+            return QuarantineRestoreResult.Fail(fullPath, "E_PATH");
+        }
+
+        var metaPath = Path.Combine(itemDir, "meta.json");
+        if (!File.Exists(metaPath))
+        {
+            return QuarantineRestoreResult.Fail(fullPath, "E_META");
+        }
+
+        QuarantineRecord? record;
+        try
+        {
+            record = JsonSerializer.Deserialize<QuarantineRecord>(File.ReadAllText(metaPath), new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            return QuarantineRestoreResult.Fail(fullPath, "E_META: " + ex.Message);
+        }
+
+        if (record is null
+            || !string.Equals(Path.GetFullPath(record.QuarantinePath), fullPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return QuarantineRestoreResult.Fail(fullPath, "E_META_MISMATCH");
+        }
+
+        if (File.Exists(fullPath))
+        {
+            return _quarantine.Restore(fullPath)
+                ? QuarantineRestoreResult.Ok(fullPath)
+                : QuarantineRestoreResult.Fail(fullPath, "E_RESTORE_FAILED");
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            return _quarantine.RestoreFolder(record)
+                ? QuarantineRestoreResult.Ok(fullPath)
+                : QuarantineRestoreResult.Fail(fullPath, "E_RESTORE_FAILED_OR_DESTINATION_EXISTS");
+        }
+
+        return QuarantineRestoreResult.Fail(fullPath, "E_PAYLOAD_MISSING");
+    }
+
     public QuarantineRestoreSummary RestoreJob(string jobId)
     {
         if (!QuarantineService.IsValidJobId(jobId))

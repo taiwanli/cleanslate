@@ -10,5 +10,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\CleanSlate.Core\CleanSlate.Core.csproj" />
+    <ProjectReference Include="..\CleanSlate.Safety\CleanSlate.Safety.csproj" />
   </ItemGroup>
 </Project>

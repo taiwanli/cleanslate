@@ -1,10 +1,18 @@
 # Publish portable ZIP for CleanSlate (no installer, as requested)
 # Self-contained so users do not need a matching .NET runtime installed.
-# Usage: pwsh tools/publish-portable.ps1 [-Configuration Release] [-Output dist] [-Runtime win-x64]
+# Usage:
+#   pwsh tools/publish-portable.ps1 [-Configuration Release] [-Output dist] [-Runtime win-x64]
+#   pwsh tools/publish-portable.ps1 -Sign -CertificateThumbprint <sha1>
+#   pwsh tools/publish-portable.ps1 -Sign -PfxPath cert.pfx -PfxPassword <password>
 param(
     [string]$Configuration = "Release",
     [string]$Output = "dist",
-    [string]$Runtime = "win-x64"
+    [string]$Runtime = "win-x64",
+    [switch]$Sign,
+    [string]$CertificateThumbprint = "",
+    [string]$PfxPath = "",
+    [string]$PfxPassword = "",
+    [string]$TimestampUrl = "http://timestamp.digicert.com"
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,6 +46,7 @@ Publish-One "src\CleanSlate.ElevatedHelper\CleanSlate.ElevatedHelper.csproj" "$O
 New-Item -ItemType Directory -Force -Path "$Output\rules", "$Output\docs" | Out-Null
 Copy-Item docs\api\agent-rules.json "$Output\rules\" -Force -ErrorAction SilentlyContinue
 Copy-Item README.md "$Output\docs\" -Force -ErrorAction SilentlyContinue
+Copy-Item CHANGELOG.md "$Output\docs\" -Force -ErrorAction SilentlyContinue
 Copy-Item docs\PRIVACY.md "$Output\docs\" -Force -ErrorAction SilentlyContinue
 Copy-Item docs\LICENSE.txt "$Output\docs\" -Force -ErrorAction SilentlyContinue
 
@@ -68,9 +77,23 @@ if (Test-Path $wpf) {
     throw "WindowsBase.dll missing from App output — WPF publish incomplete."
 }
 
+if ($Sign) {
+    $signTargets = Get-ChildItem "$Output\App" -File |
+        Where-Object { $_.Name -like "CleanSlate*" -and $_.Extension -in ".exe", ".dll" } |
+        ForEach-Object { $_.FullName }
+    $signParams = @{ Path = $signTargets; TimestampUrl = $TimestampUrl }
+    if ($CertificateThumbprint) { $signParams["CertificateThumbprint"] = $CertificateThumbprint }
+    if ($PfxPath) { $signParams["PfxPath"] = $PfxPath }
+    if ($PfxPassword) { $signParams["PfxPassword"] = $PfxPassword }
+    & "$PSScriptRoot\sign-artifacts.ps1" @signParams
+}
+
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $zip = Join-Path $Output "CleanSlate-portable-$Runtime-$stamp.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path "$Output\App", "$Output\rules", "$Output\docs" -DestinationPath $zip
+$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+Set-Content -LiteralPath "$zip.sha256" -Value "$hash  $(Split-Path -Leaf $zip)" -Encoding ascii
 Write-Host "Portable package: $zip"
+Write-Host "SHA256: $hash"
 Write-Host "Main entry: $Output\App\CleanSlate.exe"

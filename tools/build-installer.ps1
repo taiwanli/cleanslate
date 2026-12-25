@@ -1,9 +1,17 @@
 # Build CleanSlate installer (Inno Setup)
 # Prerequisites: Inno Setup 6 (ISCC.exe). Publish output at dist\App (self-contained).
-# Usage: pwsh tools/build-installer.ps1 [-Version 0.1.0] [-SkipPublish]
+# Usage:
+#   pwsh tools/build-installer.ps1 [-Version 0.4.0] [-SkipPublish]
+#   pwsh tools/build-installer.ps1 -Sign -CertificateThumbprint <sha1>
+#   pwsh tools/build-installer.ps1 -Sign -PfxPath cert.pfx -PfxPassword <password>
 param(
-    [string]$Version = "0.1.0",
-    [switch]$SkipPublish
+    [string]$Version = "0.4.0",
+    [switch]$SkipPublish,
+    [switch]$Sign,
+    [string]$CertificateThumbprint = "",
+    [string]$PfxPath = "",
+    [string]$PfxPassword = "",
+    [string]$TimestampUrl = "http://timestamp.digicert.com"
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,7 +30,14 @@ if (-not $isscc) {
 
 if (-not $SkipPublish) {
     Write-Host "Publishing self-contained app..."
-    & powershell -NoProfile -ExecutionPolicy Bypass -File "tools\publish-portable.ps1" -Configuration Release -Output dist -Runtime win-x64
+    $publishParams = @{ Configuration = "Release"; Output = "dist"; Runtime = "win-x64"; Sign = $Sign }
+    if ($Sign) {
+        $publishParams["CertificateThumbprint"] = $CertificateThumbprint
+        $publishParams["PfxPath"] = $PfxPath
+        $publishParams["PfxPassword"] = $PfxPassword
+        $publishParams["TimestampUrl"] = $TimestampUrl
+    }
+    & "$PSScriptRoot\publish-portable.ps1" @publishParams
 }
 
 if (-not (Test-Path "dist\App\CleanSlate.exe")) {
@@ -34,6 +49,18 @@ Write-Host "Compiling installer with $isscc ..."
 & $isscc "/DMyAppVersion=$Version" "installer\CleanSlate.iss"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit $LASTEXITCODE" }
 
-Get-ChildItem "dist\installer\*.exe" | ForEach-Object {
+$installers = @(Get-ChildItem "dist\installer\*.exe")
+if ($Sign -and $installers.Count -gt 0) {
+    $signParams = @{ Path = ($installers | ForEach-Object { $_.FullName }); TimestampUrl = $TimestampUrl }
+    if ($CertificateThumbprint) { $signParams["CertificateThumbprint"] = $CertificateThumbprint }
+    if ($PfxPath) { $signParams["PfxPath"] = $PfxPath }
+    if ($PfxPassword) { $signParams["PfxPassword"] = $PfxPassword }
+    & "$PSScriptRoot\sign-artifacts.ps1" @signParams
+}
+
+$installers | ForEach-Object {
+    $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+    Set-Content -LiteralPath ($_.FullName + ".sha256") -Value "$hash  $($_.Name)" -Encoding ascii
     Write-Host "Installer: $($_.FullName) ($([math]::Round($_.Length/1MB,1)) MB)"
+    Write-Host "SHA256: $hash"
 }

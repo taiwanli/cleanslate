@@ -2,10 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.4.0] - 2026-12-25
 
 ### Added
 
+- **卸载闭环**：卸载前后有限快照（安装目录 + 按产品名匹配的 AppData/ProgramData 目录），保留的目录/文件作为带证据、大小与置信度的残留项，与名称扫描结果合并去重；界面展示证据徽章。
+- **异步界面**：软件扫描分阶段（缓存 → 注册表 → Store → 便携）异步执行并可取消；残留列表使用虚拟化 ListBox。
+- **隔离区管理中心**：列出、单条恢复、整任务恢复、永久删除、按保留天数清理过期项、容量统计；保留天数可配置（默认 30 天，0 为永久保留且过期清理需确认）。
+- **启动项管理**：列出标准 Run/RunOnce 与启动文件夹项；禁用前把注册表值（保留类型与未展开的原始数据）或快捷方式备份到 `%LOCALAPPDATA%\CleanSlate\startup`，可恢复且不覆盖同名项。
+- **Agent 保护增强**：清理敏感层（L4 凭据/L5 模型）前导出 ZIP 备份（2 GB 复制上限，模型层仅写清单，仍可从隔离区恢复），需“明确确认 + 备份存在”才执行；目标摘要展示文件数、大小、最近修改时间；敏感层不参与一键选中。
+- **差异化能力**：卸载影响面预览（进程、启动项、服务、计划任务、浏览器扩展）、强制卸载向导（文件/注册表分组逐项确认、结果本地化）、安装监控（前后快照 diff + Markdown 安装映射报告）、Agent 规则导入预览与本地/远程更新、体检入口。
+- **发布与质量**：`AppSettingsService`、`InventoryCacheService`、`UpdateCheckService`（GitHub Releases API、HTTPS/回环校验、启动静默检查、手动检查与打开发布页）、`DiagnosticsService`（本地诊断 ZIP，不上传）；UI 冒烟测试、UAC 端到端脚本、签名脚本、便携包 SHA-256；版本统一为 0.4.0。
+- **测试**：新增快照/合并、隔离区管理、启动项安全、Agent 备份与门禁、设置/缓存/更新解析/诊断包、UI 冒烟等 31 项测试（单元 107、集成 5、UI 3，共 115）。
 - 解决方案骨架：Core / Inventory / Uninstall / Leftover / AgentRules / Safety / ElevatedHelper / App
 - 文档模板：PRD、ADR、开发环境、Git 工作流、编码规范、配置、路径、测试策略、数据契约、发布检查单
 - 领域模型草案与 Agent 规则包 JSON Schema + 样例

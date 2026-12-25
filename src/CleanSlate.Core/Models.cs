@@ -63,7 +63,14 @@ public sealed record LeftoverItem(
     int Confidence,
     RiskLevel Risk,
     bool DefaultSelected,
-    Recoverability Recoverable);
+    Recoverability Recoverable)
+{
+    /// <summary>Human-readable evidence source, e.g. install snapshot diff or name match.</summary>
+    public string? Evidence { get; init; }
+
+    /// <summary>Measured size in bytes when available.</summary>
+    public long SizeBytes { get; init; }
+}
 
 public sealed record AgentCleanupRule(
     string AgentId,

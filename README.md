@@ -16,6 +16,7 @@
 | [docs/test-strategy.md](docs/test-strategy.md) | 测试策略 |
 | [docs/api/](docs/api/) | 数据模型与接口 |
 | [docs/release-checklist.md](docs/release-checklist.md) | 发布与回滚 |
+| [docs/release-engineering.md](docs/release-engineering.md) | v0.4 构建、测试、签名与 UAC 验证流程 |
 
 历史设计稿（会话交付物）：功能与实现范围、UI 设计报告（液态玻璃×新拟态）、开发前准备清单。
 
@@ -59,8 +60,16 @@ dotnet test CleanSlate.sln
 
 ## 版本
 
-SemVer：`0.1.0-alpha`（预开发）。详见 [docs/git-ops.md](docs/git-ops.md)。
+SemVer：`0.4.0`。详见 [docs/git-ops.md](docs/git-ops.md) 与 [CHANGELOG.md](CHANGELOG.md)。
+
+## 发布与质量
+
+- 测试：`UnitTests`、`IntegrationTests`、`UiSmokeTests`（WPF 窗口构造、导航、对话框默认值）。
+- 发布脚本：`tools/publish-portable.ps1` 生成自包含便携 ZIP 与 SHA-256；`tools/build-installer.ps1` 调用 Inno Setup 6 生成安装包。
+- 可选代码签名：`tools/sign-artifacts.ps1`（证书存储指纹或 PFX，SHA-256 时间戳）；发布脚本加 `-Sign` 即可串联签名。
+- UAC 端到端：`tools/test-uac-e2e.ps1`（需从非管理员窗口运行；`-CheckOnly` 只编译检查，不弹 UAC）。
+- 诊断包：设置页「导出诊断包」生成本地 ZIP（环境、设置、隔离区/撤销摘要、最近报告与日志尾部），不上传。
 
 ## 许可
 
-待定（TBD）— 发布前由产品与法务确认。
+MIT，见 [docs/LICENSE.txt](docs/LICENSE.txt)。

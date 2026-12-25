@@ -21,5 +21,6 @@
     <ProjectReference Include="..\..\src\CleanSlate.Uninstall\CleanSlate.Uninstall.csproj" />
     <ProjectReference Include="..\..\src\CleanSlate.Inventory\CleanSlate.Inventory.csproj" />
     <ProjectReference Include="..\..\src\CleanSlate.ElevatedHelper\CleanSlate.ElevatedHelper.csproj" />
+    <ProjectReference Include="..\..\src\CleanSlate.App\CleanSlate.App.csproj" />
   </ItemGroup>
 </Project>
